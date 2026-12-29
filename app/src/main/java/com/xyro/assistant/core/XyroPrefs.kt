@@ -41,6 +41,18 @@ class XyroPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_ASSISTANT_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ASSISTANT_ENABLED, value).apply()
 
+    var preferOfflineSpeech: Boolean
+        get() = prefs.getBoolean(KEY_PREFER_OFFLINE, false)
+        set(value) = prefs.edit().putBoolean(KEY_PREFER_OFFLINE, value).apply()
+
+    var preferredTtsVoiceHi: String
+        get() = prefs.getString(KEY_TTS_VOICE_HI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TTS_VOICE_HI, value).apply()
+
+    var preferredTtsVoiceEn: String
+        get() = prefs.getString(KEY_TTS_VOICE_EN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TTS_VOICE_EN, value).apply()
+
     var lastHeardDebug: String
         get() = prefs.getString(KEY_LAST_HEARD, "Waiting for speech...") ?: "Waiting for speech..."
         set(value) = prefs.edit().putString(KEY_LAST_HEARD, value).apply()
@@ -57,6 +69,9 @@ class XyroPrefs(context: Context) {
         private const val KEY_HANDS_FREE = "hands_free_enabled"
         private const val KEY_ASSISTANT_MUTED = "assistant_muted"
         private const val KEY_ASSISTANT_ENABLED = "assistant_enabled"
+        private const val KEY_PREFER_OFFLINE = "prefer_offline_speech"
+        private const val KEY_TTS_VOICE_HI = "tts_voice_hi"
+        private const val KEY_TTS_VOICE_EN = "tts_voice_en"
         private const val KEY_AVATAR = "selected_avatar"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_LAST_HEARD = "last_heard_debug"

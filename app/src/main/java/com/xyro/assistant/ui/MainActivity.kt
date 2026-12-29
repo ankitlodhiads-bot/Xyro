@@ -35,6 +35,9 @@ import com.xyro.assistant.R
 import com.xyro.assistant.accessibility.XyroAccessibilityService
 import com.xyro.assistant.core.DeviceController
 import com.xyro.assistant.core.HandsFreeState
+import com.xyro.assistant.core.SttPackState
+import com.xyro.assistant.core.VoicePackManager
+import com.xyro.assistant.core.VoicePackStatus
 import com.xyro.assistant.core.XyroCommandExecutor
 import com.xyro.assistant.core.XyroCrashGuard
 import com.xyro.assistant.core.XyroPrefs
@@ -44,6 +47,7 @@ import com.xyro.assistant.data.XyroDatabaseHelper
 import com.xyro.assistant.databinding.ActivityMainBinding
 import com.xyro.assistant.model.ConfirmPayload
 import com.xyro.assistant.model.ExecutionResult
+import com.xyro.assistant.model.LanguageMode
 import com.xyro.assistant.model.ParsedCommand
 import com.xyro.assistant.model.SettingTarget
 import com.xyro.assistant.model.XyroIntent
@@ -74,6 +78,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var device: DeviceController
     private lateinit var executor: XyroCommandExecutor
     private lateinit var voice: XyroVoiceManager
+    private lateinit var voicePacks: VoicePackManager
+
+    private var packStatuses: List<VoicePackStatus> = emptyList()
+    private var packStatusNote: String = "Tap 'Check Voice Packs' to inspect offline status."
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var glowAnimator: ObjectAnimator? = null
@@ -161,6 +169,7 @@ class MainActivity : AppCompatActivity() {
         db = XyroDatabaseHelper(this)
         device = DeviceController(this)
         executor = XyroCommandExecutor(device, db)
+        voicePacks = VoicePackManager(this)
 
         // Ensure valid avatar ID if upgrading from v1.1
         if (avatars.none { it.id == prefs.selectedAvatar }) {
@@ -249,6 +258,7 @@ class MainActivity : AppCompatActivity() {
         glowAnimator?.cancel()
         modelBounceAnimator?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
+        voicePacks.releaseChecker()
         voice.release()
     }
 
@@ -1012,11 +1022,88 @@ class MainActivity : AppCompatActivity() {
         ) { launchSystemVoicePopup() })
 
         binding.permissionsContainer.addView(makeActionRow(
-            "⬇️ Offline Speech Recognition Packs",
-            "Download Hindi/English offline packs in Android Settings"
+            "📦 Voice Packs (Hindi · English · Hinglish)",
+            "$packStatusNote (Tap to refresh status)"
         ) {
-            runCatching { startActivity(Intent("android.settings.VOICE_INPUT_SETTINGS")) }
-                .onFailure { device.openSetting(SettingTarget.GENERAL) }
+            packStatusNote = "Checking installed offline packs..."
+            renderPermissions()
+            voicePacks.checkAllPacks(voice.getTtsInstance()) { statuses, note ->
+                packStatuses = statuses
+                packStatusNote = note
+                renderPermissions()
+            }
+        })
+
+        // Live per-language pack download rows (hi-IN + en-IN together power offline Hinglish!)
+        val hiPack = packStatuses.firstOrNull { it.localeTag == "hi-IN" }
+        val enPack = packStatuses.firstOrNull { it.localeTag == "en-IN" }
+        binding.permissionsContainer.addView(makeActionRow(
+            "⬇️ Download Hindi (hi-IN) Voice Pack",
+            formatPackSubtitle(hiPack)
+        ) {
+            voicePacks.downloadSttPack(
+                "hi-IN",
+                onStatus = { st -> packStatusNote = st; Toast.makeText(this, st, Toast.LENGTH_SHORT).show(); renderPermissions() },
+                onCompleted = {
+                    voicePacks.checkAllPacks(voice.getTtsInstance()) { statuses, note ->
+                        packStatuses = statuses; packStatusNote = note; renderPermissions()
+                    }
+                }
+            )
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "⬇️ Download English India (en-IN) Voice Pack",
+            formatPackSubtitle(enPack)
+        ) {
+            voicePacks.downloadSttPack(
+                "en-IN",
+                onStatus = { st -> packStatusNote = st; Toast.makeText(this, st, Toast.LENGTH_SHORT).show(); renderPermissions() },
+                onCompleted = {
+                    voicePacks.checkAllPacks(voice.getTtsInstance()) { statuses, note ->
+                        packStatuses = statuses; packStatusNote = note; renderPermissions()
+                    }
+                }
+            )
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "🗣️ Download Speaking Voices (TTS Data)",
+            "Hindi + English offline bolne wali awaaz install karein (Hinglish = dono saath)"
+        ) {
+            voicePacks.openTtsVoicePackInstaller()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "📶 Prefer Offline Speech Mode: ${if (prefs.preferOfflineSpeech) "ON" else "OFF"}",
+            if (prefs.preferOfflineSpeech) "Uses downloaded phone packs offline" else "Turn ON after downloading hi-IN & en-IN"
+        ) {
+            prefs.preferOfflineSpeech = !prefs.preferOfflineSpeech
+            renderPermissions()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "🎙️ Select Hindi Voice: ${prefs.preferredTtsVoiceHi.ifBlank { "Auto (Default)" }}",
+            "Pick installed Hindi voice on your phone"
+        ) { showVoicePickerDialog("hi", "Choose Hindi Voice") })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "🎙️ Select English Voice: ${prefs.preferredTtsVoiceEn.ifBlank { "Auto (Default)" }}",
+            "Pick installed English voice on your phone"
+        ) { showVoicePickerDialog("en", "Choose English Voice") })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "▶️ Test Voices: Hindi · Hinglish · English",
+            "Tap to hear Xyro speak right now"
+        ) {
+            showVoiceTestDialog()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "⚙️ Open Android Offline Speech Settings",
+            "Manual download screen for Android 8–12 or Google Speech Services"
+        ) {
+            voicePacks.openOfflineSpeechSettings()
         })
 
         binding.permissionsContainer.addView(makeActionRow(
@@ -1034,6 +1121,64 @@ class MainActivity : AppCompatActivity() {
             prefs.lastErrorLog = "Cleared"
             renderPermissions()
         })
+    }
+
+    private fun formatPackSubtitle(status: VoicePackStatus?): String {
+        if (status == null) return "Tap to download offline STT pack (or open Settings)"
+        val sttLabel = when (status.sttState) {
+            SttPackState.INSTALLED -> "Offline STT: INSTALLED ✓"
+            SttPackState.PENDING -> "Offline STT: Downloading..."
+            SttPackState.DOWNLOADABLE -> "Offline STT: Ready to download"
+            SttPackState.CHECK_IN_SETTINGS -> "Offline STT: Tap to open Settings"
+            SttPackState.UNAVAILABLE -> "Offline STT: Unavailable"
+        }
+        val ttsLabel = when {
+            status.ttsOfflineReady -> "TTS: Offline ✓ (${status.ttsVoiceCount})"
+            status.ttsInstalled -> "TTS: Online (${status.ttsVoiceCount})"
+            else -> "TTS: Download needed"
+        }
+        return "$sttLabel • $ttsLabel"
+    }
+
+    private fun showVoicePickerDialog(localePrefix: String, title: String) {
+        val voices = voicePacks.listVoicesFor(voice.getTtsInstance(), localePrefix)
+        if (voices.isEmpty()) {
+            Toast.makeText(this, "No $localePrefix TTS voices found — tap Download Speaking Voices first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = arrayOf("Auto (Default)") + voices.map { v ->
+            val tag = if (v.isNetworkConnectionRequired) "Online" else "Offline ✓"
+            "${v.name} ($tag)"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(labels) { _, idx ->
+                val chosen = if (idx == 0) "" else voices[idx - 1].name
+                if (localePrefix == "hi") prefs.preferredTtsVoiceHi = chosen else prefs.preferredTtsVoiceEn = chosen
+                renderPermissions()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showVoiceTestDialog() {
+        val options = arrayOf(
+            "Hindi: नमस्ते! मैं ज़ायरो हूँ।",
+            "Hinglish: Namaste! Main Xyro hoon, light chalu kar doon?",
+            "English: Hello! I am Xyro, ready to control your phone."
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Test Voice Packs")
+            .setItems(options) { _, idx ->
+                when (idx) {
+                    0 -> voice.speak("नमस्ते! मैं ज़ायरो हूँ। बताइए क्या मदद करूँ?", LanguageMode.HINDI)
+                    1 -> voice.speak("Namaste! Main Xyro hoon, boliye kya kaam karoon?", LanguageMode.HINGLISH)
+                    2 -> voice.speak("Hello! I am Xyro, ready to control your phone.", LanguageMode.ENGLISH)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun renderGuide() {

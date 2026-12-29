@@ -442,6 +442,9 @@ class XyroWakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 6)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                if (prefs.preferOfflineSpeech) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
             }
             mainHandler.removeCallbacks(stallWatchdogRunnable)
             mainHandler.postDelayed(stallWatchdogRunnable, 18000L)

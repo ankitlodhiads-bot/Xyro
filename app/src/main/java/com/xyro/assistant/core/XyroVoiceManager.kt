@@ -215,11 +215,15 @@ class XyroVoiceManager(
             })
             recognizer = sr
 
+            val prefs = XyroPrefs(appContext)
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLocale)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                if (prefs.preferOfflineSpeech) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
             }
             sr.startListening(intent)
         } catch (t: Throwable) {
@@ -229,6 +233,8 @@ class XyroVoiceManager(
             onError("Mic start error — opening voice popup.", true)
         }
     }
+
+    fun getTtsInstance(): TextToSpeech? = if (ttsReady) tts else null
 
     fun stopListening() {
         mainHandler.post {
@@ -263,8 +269,22 @@ class XyroVoiceManager(
             LanguageMode.ENGLISH -> Locale("en", "IN")
         }
         try {
-            val availability = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
-            tts?.language = if (availability >= TextToSpeech.LANG_AVAILABLE) locale else Locale("en", "IN")
+            val prefs = XyroPrefs(appContext)
+            val desiredVoiceName = if (language == LanguageMode.ENGLISH) {
+                prefs.preferredTtsVoiceEn
+            } else {
+                prefs.preferredTtsVoiceHi
+            }
+            val matchedVoice = if (desiredVoiceName.isNotBlank()) {
+                tts?.voices?.firstOrNull { it.name == desiredVoiceName }
+            } else null
+
+            if (matchedVoice != null) {
+                tts?.voice = matchedVoice
+            } else {
+                val availability = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                tts?.language = if (availability >= TextToSpeech.LANG_AVAILABLE) locale else Locale("en", "IN")
+            }
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "xyro_${System.currentTimeMillis()}")
         } catch (t: Throwable) {
             XyroCrashGuard.record(appContext, "TTS_SPEAK", t)
