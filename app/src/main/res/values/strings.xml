@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Xyro</string>
+    <string name="accessibility_service_label">Xyro Phone Automation</string>
+    <string name="accessibility_service_description">Allows Xyro to scroll, tap buttons by name, close apps, go home/back, open notifications, lock screen, and take screenshots using your voice in Hindi, English, or Hinglish.</string>
+</resources>

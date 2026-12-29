@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xyro — Interactive Voice AI Simulator</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="max-w-6xl mx-auto p-4 sm:p-6 space-y-4">
+
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-[var(--primary)]/15 border border-[var(--primary)]/40 flex items-center justify-center text-[var(--primary)] text-lg font-bold shrink-0">✦</div>
+        <div class="min-w-0">
+          <h1 class="text-lg font-bold tracking-tight truncate">Xyro — Personal AI Agent</h1>
+          <p class="text-xs text-[var(--muted-foreground)]">Offline Hindi · English · Hinglish Voice &amp; Phone Control Simulator</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="fullscreenAvatarBtn" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition">
+          ⤢ Fullscreen Avatar
+        </button>
+        <button id="handsFreeBtn" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          🎙️ Hands-Free: OFF
+        </button>
+        <button id="ttsToggle" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          🔊 Voice Reply: ON
+        </button>
+        <button id="micLangBtn" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--primary)]/15 border border-[var(--primary)]/40 text-[var(--primary)] transition">
+          HI / EN
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+      <!-- Left: Voice Console & Virtual Phone -->
+      <div class="lg:col-span-5 space-y-4">
+
+        <!-- Voice Input & Avatar Card -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-4">
+          <div class="flex items-center gap-4">
+            <button id="micBtn" title="Click to speak" class="relative w-20 h-20 rounded-full border-2 border-[var(--primary)] bg-[var(--background)] flex items-center justify-center hover:scale-105 active:scale-95 transition shrink-0 shadow-lg">
+              <div id="avatarDisplay" class="w-full h-full p-0.5 rounded-full overflow-hidden"></div>
+              <span class="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center text-xs font-bold shadow">🎤</span>
+            </button>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span id="avatarName" class="text-xs font-bold text-[var(--foreground)]">Astra Bot</span>
+                <span id="statusLabel" class="text-xs font-semibold text-[var(--primary)] uppercase tracking-wider">· Ready</span>
+              </div>
+              <div id="replyText" class="text-sm text-[var(--foreground)] mt-1 leading-snug">
+                Namaste! Main Xyro hoon. Say <span class="font-semibold">"Hey Xyro light chalu kar do"</span> or tap your avatar.
+              </div>
+              <div id="parseMeta" class="text-xs text-[var(--muted-foreground)] mt-1.5 font-mono truncate">
+                wake: "Hey Xyro" · lang: — · intent: —
+              </div>
+            </div>
+          </div>
+
+          <!-- Home Screen Avatar Picker -->
+          <div class="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]">
+            <span class="text-xs text-[var(--muted-foreground)] font-medium shrink-0">Avatar:</span>
+            <div id="avatarPicker" class="flex items-center gap-2 overflow-x-auto"></div>
+          </div>
+
+          <form id="cmdForm" class="flex gap-2">
+            <input id="cmdInput" type="text" placeholder="Type e.g. 'Hey Xyro light chalu kar do'..."
+              class="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:border-[var(--primary)]" />
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-semibold hover:opacity-90 transition shrink-0">
+              Run
+            </button>
+          </form>
+
+          <!-- Quick Chips -->
+          <div class="space-y-1.5">
+            <div class="text-xs text-[var(--muted-foreground)] font-medium">Try one-tap commands:</div>
+            <div id="quickChips" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </div>
+
+        <!-- Virtual Android Phone State -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Virtual Phone State</span>
+            <span id="activeAppBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-[var(--background)] border border-[var(--border)] font-medium">
+              Home Screen
+            </span>
+          </div>
+
+          <!-- Torch Visual -->
+          <div id="torchCard" class="rounded-xl p-3 border border-[var(--border)] bg-[var(--background)] flex items-center justify-between transition">
+            <div class="flex items-center gap-3">
+              <div id="torchIcon" class="w-9 h-9 rounded-full flex items-center justify-center text-lg bg-[var(--card)] border border-[var(--border)]">
+                🔦
+              </div>
+              <div>
+                <div class="text-sm font-semibold">Flashlight / Torch</div>
+                <div id="torchStateText" class="text-xs text-[var(--muted-foreground)]">OFF</div>
+              </div>
+            </div>
+            <button id="torchBtn" class="px-3 py-1 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]">
+              Toggle
+            </button>
+          </div>
+
+          <!-- Sliders -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl p-3 bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">Volume</span>
+                <span id="volVal" class="font-mono font-semibold">60%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                <div id="volBar" class="h-full bg-[var(--primary)] transition-all" style="width: 60%"></div>
+              </div>
+            </div>
+            <div class="rounded-xl p-3 bg-[var(--background)] border border-[var(--border)] space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">Brightness</span>
+                <span id="briVal" class="font-mono font-semibold">70%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                <div id="briBar" class="h-full bg-[var(--warning)] transition-all" style="width: 70%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Settings Pills -->
+          <div id="settingsGrid" class="grid grid-cols-3 gap-2"></div>
+
+          <!-- Scroll Preview -->
+          <div class="rounded-xl p-3 bg-[var(--background)] border border-[var(--border)] flex items-center justify-between text-xs">
+            <span class="text-[var(--muted-foreground)]">Scroll Position</span>
+            <span id="scrollStatus" class="font-mono font-semibold">0% (Top)</span>
+          </div>
+
+          <!-- Call Confirmation Banner -->
+          <div id="callBanner" class="hidden rounded-xl p-3 border border-[var(--success)]/40 bg-[var(--success)]/10 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-[var(--success)]">Confirm Voice Call</div>
+              <div id="callTarget" class="text-sm font-semibold truncate">Mom (+91 98765 43210)</div>
+            </div>
+            <div class="flex gap-1.5 shrink-0">
+              <button id="callConfirmBtn" class="px-3 py-1 rounded-lg bg-[var(--success)] text-[var(--background)] text-xs font-semibold">Call</button>
+              <button id="callCancelBtn" class="px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Alarm / Research / Map Action Toast -->
+          <div id="actionBanner" class="hidden rounded-xl p-3 border border-[var(--primary)]/40 bg-[var(--primary)]/10 text-xs space-y-1">
+            <div id="actionBannerTitle" class="font-semibold text-[var(--primary)]">Action Triggered</div>
+            <div id="actionBannerBody" class="text-[var(--foreground)]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Tabs (Planner / History / Contacts & Cheat Sheet) -->
+      <div class="lg:col-span-7 space-y-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl overflow-hidden">
+          <div class="flex border-b border-[var(--border)] overflow-x-auto whitespace-nowrap">
+            <button data-tab="planner" class="tab-btn px-4 py-3 text-xs font-semibold border-b-2 border-[var(--primary)] text-[var(--primary)]">Planner (Habits · Tasks · Calendar)</button>
+            <button data-tab="history" class="tab-btn px-4 py-3 text-xs font-semibold border-b-2 border-transparent text-[var(--muted-foreground)]">Command Log</button>
+            <button data-tab="guide" class="tab-btn px-4 py-3 text-xs font-semibold border-b-2 border-transparent text-[var(--muted-foreground)]">Contacts &amp; Cheat Sheet</button>
+          </div>
+
+          <!-- Planner Tab -->
+          <div id="panel-planner" class="tab-panel p-4 space-y-5">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">Habits &amp; Streaks</h2>
+                <span class="text-xs text-[var(--muted-foreground)]">Try: "add habit Yoga"</span>
+              </div>
+              <div id="habitsList" class="space-y-2"></div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--success)]">Tasks</h2>
+                <span class="text-xs text-[var(--muted-foreground)]">Try: "add task buy milk tomorrow"</span>
+              </div>
+              <div id="tasksList" class="space-y-2"></div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--warning)]">Calendar Events</h2>
+                <span class="text-xs text-[var(--muted-foreground)]">Try: "kal subah 9 baje meeting jodo"</span>
+              </div>
+              <div id="eventsList" class="space-y-2"></div>
+            </div>
+          </div>
+
+          <!-- History Tab -->
+          <div id="panel-history" class="tab-panel hidden p-4 space-y-2">
+            <div id="historyList" class="space-y-2"></div>
+          </div>
+
+          <!-- Contacts & Guide Tab -->
+          <div id="panel-guide" class="tab-panel hidden p-4 space-y-4">
+            <div class="space-y-2">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">Sample Contacts (for voice calling)</h2>
+              <div id="contactsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+            </div>
+            <div class="space-y-2">
+              <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--primary)]">Hindi · English · Hinglish Commands</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Torch / Flashlight</div>
+                  <div class="text-[var(--muted-foreground)]">"light chalu kar do" · "टॉर्च बंद करो" · "torch on"</div>
+                </div>
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Volume &amp; Brightness</div>
+                  <div class="text-[var(--muted-foreground)]">"awaaz badhao" · "volume 80%" · "brightness kam karo"</div>
+                </div>
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Settings</div>
+                  <div class="text-[var(--muted-foreground)]">"Wi-Fi kholo" · "bluetooth on" · "dnd chalu karo"</div>
+                </div>
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Apps &amp; Scroll</div>
+                  <div class="text-[var(--muted-foreground)]">"WhatsApp kholo" · "niche scroll karo" · "close app"</div>
+                </div>
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Voice Calling</div>
+                  <div class="text-[var(--muted-foreground)]">"Mummy ko call karo" · "call Rahul" · "मम्मी को कॉल करो"</div>
+                </div>
+                <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+                  <div class="font-semibold mb-1">Maps, Research &amp; Alarms</div>
+                  <div class="text-[var(--muted-foreground)]">"Taj Mahal ka rasta" · "Python kya hai" · "subah 7 baje alarm"</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      torch: false,
+      volume: 60,
+      brightness: 70,
+      scrollPct: 0,
+      activeApp: "Home Screen",
+      tts: true,
+      micLocale: "hi-IN",
+      pendingCall: null,
+      settings: {
+        WiFi: true,
+        Bluetooth: false,
+        DND: false,
+        Hotspot: false,
+        Airplane: false,
+        Location: true
+      },
+      contacts: [
+        { name: "Mom (Mummy)", aliases: ["mummy", "mom", "maa", "mother"], phone: "+91 98765 43210" },
+        { name: "Dad (Papa)", aliases: ["papa", "dad", "father"], phone: "+91 98765 43211" },
+        { name: "Rahul Sharma", aliases: ["rahul"], phone: "+91 98111 22334" },
+        { name: "Priya Verma", aliases: ["priya", "didi"], phone: "+91 99000 11223" }
+      ],
+      habits: [
+        { id: 1, title: "Drink 3L Water", streak: 5, done: false },
+        { id: 2, title: "Morning Walk / Yoga", streak: 3, done: false },
+        { id: 3, title: "Read 20 Minutes", streak: 2, done: true }
+      ],
+      tasks: [
+        { id: 1, title: "Check today's priorities", due: "Today", done: false },
+        { id: 2, title: "Call family in the evening", due: "Today", done: false }
+      ],
+      events: [
+        { id: 1, title: "Daily Planning Review", time: "Today 20:00" }
+      ],
+      history: []
+    };
+
+    const devMap = [
+      ["लाइट चालू कर दो", "light chalu kar do"],
+      ["लाइट बंद कर दो", "light band kar do"],
+      ["टॉर्च चालू करो", "torch chalu karo"],
+      ["टॉर्च बंद करो", "torch band karo"],
+      ["टॉर्च", "torch"], ["लाइट", "light"], ["बत्ती", "batti"],
+      ["वाई-फाई", "wifi"], ["वाईफाई", "wifi"], ["ब्लूटूथ", "bluetooth"],
+      ["हॉटस्पॉट", "hotspot"], ["एयरप्लेन मोड", "airplane mode"],
+      ["डू नॉट डिस्टर्ब", "dnd"], ["म्यूट", "mute"],
+      ["आवाज़", "awaaz"], ["आवाज", "awaaz"], ["वॉल्यूम", "volume"],
+      ["ब्राइटनेस", "brightness"], ["चमक", "chamak"],
+      ["स्क्रॉल", "scroll"], ["नीचे", "niche"], ["ऊपर", "upar"],
+      ["मम्मी", "mummy"], ["पापा", "papa"], ["दीदी", "didi"],
+      ["कॉल", "call"], ["फोन", "phone"], ["फ़ोन", "phone"],
+      ["बजे", "baje"], ["सुबह", "subah"], ["शाम", "shaam"], ["रात", "raat"],
+      ["अलार्म", "alarm"], ["टाइमर", "timer"], ["मिनट", "minute"],
+      ["आज", "aaj"], ["कल", "kal"], ["हैबिट", "habit"], ["टास्क", "task"],
+      ["कैलेंडर", "calendar"], ["मीटिंग", "meeting"], ["रास्ता", "rasta"],
+      ["खोलो", "kholo"], ["चालू", "chalu"], ["बंद", "band"],
+      ["बढ़ाओ", "badhao"], ["कम", "kam"], ["जोड़ो", "jodo"],
+      ["दिखाओ", "dikhao"], ["बताओ", "batao"], ["क्या है", "kya hai"],
+      ["करो", "karo"], ["कर दो", "kar do"], ["को", "ko"], ["का", "ka"],
+      ["पे", "pe"], ["में", "me"], ["होम", "home"], ["पीछे", "peeche"],
+      ["यूट्यूब", "youtube"], ["व्हाट्सएप", "whatsapp"], ["इंस्टाग्राम", "instagram"],
+      ["मैप", "map"], ["नमस्ते", "namaste"]
+    ];
+
+    const hinglishWords = new Set([
+      "kar","karo","kardo","kholo","khol","band","chalu","jalao","bujhao","badhao","kam",
+      "zyada","ko","ka","ki","ke","pe","me","batao","dikhao","lagao","jodo","niche","upar",
+      "peeche","aaj","kal","subah","shaam","raat","baje","awaaz","batti","rasta","kya","hai",
+      "mummy","papa","didi","namaste","jao"
+    ]);
+
+    function detectLang(raw) {
+      if (/[\u0900-\u097F]/.test(raw)) return "HINDI";
+      const ws = raw.toLowerCase().split(/[^a-z0-9]+/);
+      return ws.some(w => hinglishWords.has(w)) ? "HINGLISH" : "ENGLISH";
+    }
+
+    function normalize(raw) {
+      let t = raw.toLowerCase().trim();
+      for (const [hi, en] of devMap) {
+        if (t.includes(hi)) t = t.replaceAll(hi, " " + en + " ");
+      }
+      t = t.replace(/[,!?।]+/g, " ").replace(/\s+/g, " ").trim();
+      t = t.replace(/^(hey|hi|ok|hello|suno|please|xyro)\s+/, "").trim();
+      t = t.replaceAll("kar do", "kardo").replaceAll("wi-fi", "wifi").replaceAll("wi fi", "wifi")
+           .replaceAll("do not disturb", "dnd").replaceAll("awaz", "awaaz").replaceAll("chaalu", "chalu");
+      return t;
+    }
+
+    function parseAndExecute(rawInput) {
+      const raw = rawInput.trim();
+      if (!raw) return;
+      const lang = detectLang(raw);
+      const hi = lang === "HINDI" || lang === "HINGLISH";
+      const n = normalize(raw);
+      const tok = new Set(n.split(/\s+/));
+      const hasOn = ["on","chalu","enable","start","jala","jalao","kholo","khol","open","lagao"].some(w => tok.has(w));
+      const hasOff = ["off","band","disable","stop","bujhao","close","hatao"].some(w => tok.has(w));
+
+      let intent = "UNKNOWN", conf = 0.25, reply = "";
+      hideBanner();
+
+      // Torch
+      if (["torch","flashlight","flash","batti","light","roshni"].some(w => tok.has(w)) && !tok.has("brightness")) {
+        intent = "TORCH"; conf = 0.97;
+        state.torch = hasOff ? false : hasOn ? true : !state.torch;
+        reply = state.torch
+          ? (hi ? "Torch chalu kar di hai! 🔦" : "Flashlight turned ON. 🔦")
+          : (hi ? "Torch band kar di hai." : "Flashlight turned OFF.");
+      }
+      // Volume
+      else if (["volume","awaaz","sound","mute","unmute","chup"].some(w => tok.has(w))) {
+        intent = "VOLUME"; conf = 0.94;
+        const pct = n.match(/(\d{1,3})\s*%?/);
+        if (tok.has("mute") || tok.has("chup") || hasOff) state.volume = 0;
+        else if (tok.has("unmute")) state.volume = 50;
+        else if (pct && Number(pct[1]) <= 100) state.volume = Number(pct[1]);
+        else if (["up","badhao","zyada","high","full","max"].some(w => tok.has(w))) state.volume = Math.min(100, state.volume + 15);
+        else state.volume = Math.max(0, state.volume - 15);
+        reply = state.volume === 0
+          ? (hi ? "Phone mute kar diya hai." : "Media volume muted.")
+          : (hi ? `Volume ab ${state.volume}% par set hai.` : `Volume set to ${state.volume}%.`);
+      }
+      // Brightness
+      else if (["brightness","chamak"].some(w => tok.has(w))) {
+        intent = "BRIGHTNESS"; conf = 0.94;
+        const pct = n.match(/(\d{1,3})\s*%?/);
+        if (pct && Number(pct[1]) <= 100) state.brightness = Number(pct[1]);
+        else if (["up","badhao","zyada","full","max"].some(w => tok.has(w))) state.brightness = Math.min(100, state.brightness + 15);
+        else state.brightness = Math.max(10, state.brightness - 15);
+        reply = hi ? `Brightness ab ${state.brightness}% par set hai.` : `Brightness set to ${state.brightness}%.`;
+      }
+      // Settings toggles
+      else if (["wifi","bluetooth","dnd","hotspot","airplane","location","gps"].some(w => n.includes(w))) {
+        const key = n.includes("wifi") ? "WiFi"
+          : n.includes("bluetooth") ? "Bluetooth"
+          : n.includes("dnd") ? "DND"
+          : n.includes("hotspot") ? "Hotspot"
+          : n.includes("airplane") ? "Airplane" : "Location";
+        intent = `SETTING_${key.toUpperCase()}`; conf = 0.93;
+        state.settings[key] = hasOff ? false : hasOn ? true : !state.settings[key];
+        reply = hi
+          ? `${key} ${state.settings[key] ? "ON" : "OFF"} kar diya (Android 10+ par Wi-Fi/Data ke liye Settings panel khulega).`
+          : `${key} toggled ${state.settings[key] ? "ON" : "OFF"} (Android 10+ opens Settings panel for Wi-Fi/Data).`;
+      }
+      // Scroll
+      else if (n.includes("scroll") || n.includes("niche jao") || n.includes("upar jao")) {
+        intent = "SCROLL"; conf = 0.95;
+        if (n.includes("up") || n.includes("upar")) state.scrollPct = Math.max(0, state.scrollPct - 25);
+        else if (n.includes("top")) state.scrollPct = 0;
+        else if (n.includes("bottom")) state.scrollPct = 100;
+        else state.scrollPct = Math.min(100, state.scrollPct + 25);
+        reply = hi ? `Screen scroll kar di (${state.scrollPct}%).` : `Scrolled screen (${state.scrollPct}%).`;
+      }
+      // Home / Back / Close app
+      else if (n.includes("home") || n.includes("close app") || n.includes("app band") || n === "back" || n.includes("peeche")) {
+        intent = "NAVIGATE"; conf = 0.94;
+        state.activeApp = "Home Screen";
+        state.scrollPct = 0;
+        reply = n.includes("back") || n.includes("peeche")
+          ? (hi ? "Peeche ja raha hoon." : "Going back.")
+          : (hi ? "Home screen par aa gaya hoon." : "Returned to Home Screen.");
+      }
+      // Alarm / Timer
+      else if (n.includes("alarm") || n.includes("timer")) {
+        intent = n.includes("timer") ? "SET_TIMER" : "SET_ALARM"; conf = 0.93;
+        const m = n.match(/(\d{1,2})(?::(\d{2}))?/);
+        const hr = m ? m[1].padStart(2, "0") : "07";
+        const min = m && m[2] ? m[2] : "00";
+        showBanner(intent === "SET_TIMER" ? "Timer Started" : "Alarm Scheduled", `${hr}:${min} • via Clock intent`);
+        reply = intent === "SET_TIMER"
+          ? (hi ? "Timer set kar raha hoon!" : "Starting timer!")
+          : (hi ? `${hr}:${min} ka alarm set kar diya hai.` : `Alarm scheduled for ${hr}:${min}.`);
+      }
+      // Call
+      else if (n.includes("call") || n.includes("phone") || n.includes("dial")) {
+        intent = "CALL_CONTACT"; conf = 0.94;
+        const targetRaw = n.replace(/\b(call|phone|dial|ko|pe|par|karo|kardo|lagao|to)\b/g, " ").replace(/\s+/g, " ").trim();
+        const found = state.contacts.find(c =>
+          c.name.toLowerCase().includes(targetRaw) || c.aliases.some(a => targetRaw.includes(a))
+        );
+        if (found) {
+          state.pendingCall = found;
+          reply = hi
+            ? `${found.name} (${found.phone}) ko call lagane ke liye confirm karein.`
+            : `Confirm calling ${found.name} (${found.phone})?`;
+        } else if (/\d{6,}/.test(targetRaw)) {
+          state.pendingCall = { name: targetRaw, phone: targetRaw };
+          reply = hi ? `${targetRaw} par call confirm karein.` : `Confirm dialing ${targetRaw}?`;
+        } else {
+          reply = hi ? `'${targetRaw}' contact nahi mila.` : `No contact matched '${targetRaw}'.`;
+        }
+      }
+      // Habit
+      else if (n.includes("habit")) {
+        if (n.includes("done") || n.includes("complete")) {
+          intent = "HABIT_COMPLETE"; conf = 0.92;
+          const h = state.habits.find(x => !x.done);
+          if (h) { h.done = true; h.streak += 1; reply = hi ? `Shabash! '${h.title}' complete — ${h.streak} din streak!` : `Done! '${h.title}' is now on a ${h.streak}-day streak!`; }
+          else reply = hi ? "Sab habits complete hain!" : "All habits are done today!";
+        } else {
+          intent = "HABIT_ADD"; conf = 0.92;
+          const title = n.replace(/\b(add|new|habit|jodo|banao|karo|kardo|ki|ka)\b/g, " ").replace(/\s+/g, " ").trim() || "New Habit";
+          const cap = title.charAt(0).toUpperCase() + title.slice(1);
+          state.habits.unshift({ id: Date.now(), title: cap, streak: 0, done: false });
+          reply = hi ? `Habit '${cap}' add ho gayi hai!` : `Added habit '${cap}'.`;
+        }
+      }
+      // Task
+      else if (n.includes("task") || n.includes("todo")) {
+        intent = "TASK_ADD"; conf = 0.91;
+        const due = n.includes("kal") || n.includes("tomorrow") ? "Tomorrow" : "Today";
+        const title = n.replace(/\b(add|new|task|todo|jodo|banao|karo|kardo|tomorrow|today|kal|aaj|for)\b/g, " ").replace(/\s+/g, " ").trim() || "New Task";
+        const cap = title.charAt(0).toUpperCase() + title.slice(1);
+        state.tasks.unshift({ id: Date.now(), title: cap, due, done: false });
+        reply = hi ? `Task '${cap}' (${due}) add kar diya hai.` : `Added task '${cap}' for ${due}.`;
+      }
+      // Calendar
+      else if (n.includes("calendar") || n.includes("meeting") || n.includes("event") || n.includes("reminder")) {
+        intent = "CALENDAR_ADD"; conf = 0.91;
+        const day = n.includes("kal") || n.includes("tomorrow") ? "Tomorrow" : "Today";
+        const tm = n.match(/(\d{1,2})(?::(\d{2}))?/);
+        const timeStr = tm ? `${day} ${tm[1].padStart(2, "0")}:${tm[2] || "00"}` : day;
+        const title = n.replace(/\b(add|calendar|event|reminder|schedule|jodo|karo|kardo|me|kal|aaj|subah|shaam|raat|baje|\d+)\b/g, " ").replace(/\s+/g, " ").trim() || "Meeting";
+        const cap = title.charAt(0).toUpperCase() + title.slice(1);
+        state.events.unshift({ id: Date.now(), title: cap, time: timeStr });
+        reply = hi ? `Calendar event '${cap}' (${timeStr}) save ho gaya!` : `Saved '${cap}' to calendar for ${timeStr}.`;
+      }
+      // Maps
+      else if (n.includes("rasta") || n.includes("navigate") || n.includes("map") || n.includes("directions")) {
+        intent = "MAP_NAVIGATE"; conf = 0.92;
+        const dest = n.replace(/\b(ka|ki|ke|rasta|dikhao|batao|navigate|to|directions|map|maps|open|google)\b/g, " ").replace(/\s+/g, " ").trim() || "current location";
+        state.activeApp = "Google Maps";
+        showBanner("Google Maps Navigation", `Route → ${dest}`);
+        reply = hi ? `${dest} ke liye Google Maps navigation shuru kar raha hoon.` : `Starting navigation to ${dest} in Google Maps.`;
+      }
+      // Research / Search
+      else if (n.includes("youtube") || n.includes("search") || n.includes("research") || n.includes("kya hai") || n.includes("what is")) {
+        const isYt = n.includes("youtube");
+        intent = isYt ? "RESEARCH_YOUTUBE" : "RESEARCH_WEB"; conf = 0.90;
+        const q = n.replace(/\b(youtube|pe|par|chalao|play|search|research|google|kya hai|what is|karo|batao|dikhao)\b/g, " ").replace(/\s+/g, " ").trim() || raw;
+        state.activeApp = isYt ? "YouTube" : "Chrome Browser";
+        showBanner(isYt ? "YouTube Search" : "Web Research", `Query: "${q}"`);
+        reply = hi ? `${isYt ? "YouTube" : "Google / Wikipedia"} par '${q}' search kar raha hoon.` : `Searching ${isYt ? "YouTube" : "web"} for '${q}'.`;
+      }
+      // Open App
+      else if (hasOn || n.includes("kholo") || n.includes("open")) {
+        intent = "OPEN_APP"; conf = 0.88;
+        const app = n.replace(/\b(open|launch|start|kholo|khol|chalu|karo|kardo|app)\b/g, " ").replace(/\s+/g, " ").trim() || "App";
+        state.activeApp = app.charAt(0).toUpperCase() + app.slice(1);
+        reply = hi ? `${state.activeApp} khol raha hoon.` : `Opening ${state.activeApp}.`;
+      }
+      else {
+        reply = hi
+          ? `'${raw}' samajh nahi aaya — try karein: "light chalu kar do", "Wi-Fi kholo", "Mummy ko call karo".`
+          : `Didn't catch '${raw}'. Try "turn on torch", "open WhatsApp", or "add task study".`;
+      }
+
+      document.getElementById("replyText").textContent = reply;
+      document.getElementById("parseMeta").textContent = `lang: ${lang} · intent: ${intent} · conf: ${Math.round(conf * 100)}%`;
+      state.history.unshift({ raw, reply, lang, intent, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
+      if (state.history.length > 25) state.history.pop();
+      speak(reply, lang);
+      render();
+    }
+
+    function showBanner(title, body) {
+      document.getElementById("actionBannerTitle").textContent = title;
+      document.getElementById("actionBannerBody").textContent = body;
+      document.getElementById("actionBanner").classList.remove("hidden");
+    }
+    function hideBanner() {
+      document.getElementById("actionBanner").classList.add("hidden");
+    }
+
+    function speak(text, lang) {
+      if (!state.tts || !("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang === "ENGLISH" ? "en-IN" : "hi-IN";
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }
+
+    function render() {
+      // Torch
+      const torchCard = document.getElementById("torchCard");
+      document.getElementById("torchStateText").textContent = state.torch ? "ON — Bright Beam Active" : "OFF";
+      torchCard.className = state.torch
+        ? "rounded-xl p-3 border border-[var(--warning)] bg-[var(--warning)]/15 flex items-center justify-between transition"
+        : "rounded-xl p-3 border border-[var(--border)] bg-[var(--background)] flex items-center justify-between transition";
+
+      // Sliders
+      document.getElementById("volVal").textContent = state.volume + "%";
+      document.getElementById("volBar").style.width = state.volume + "%";
+      document.getElementById("briVal").textContent = state.brightness + "%";
+      document.getElementById("briBar").style.width = state.brightness + "%";
+      document.getElementById("activeAppBadge").textContent = state.activeApp;
+      document.getElementById("scrollStatus").textContent = `${state.scrollPct}% ${state.scrollPct === 0 ? "(Top)" : state.scrollPct === 100 ? "(Bottom)" : ""}`;
+
+      // Settings Grid
+      const sg = document.getElementById("settingsGrid");
+      sg.innerHTML = "";
+      for (const [k, on] of Object.entries(state.settings)) {
+        const b = document.createElement("button");
+        b.className = on
+          ? "px-2.5 py-2 rounded-xl text-xs font-semibold border border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)] transition"
+          : "px-2.5 py-2 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] transition";
+        b.textContent = `${k}: ${on ? "ON" : "OFF"}`;
+        b.onclick = () => { state.settings[k] = !state.settings[k]; render(); };
+        sg.appendChild(b);
+      }
+
+      // Call Banner
+      const cb = document.getElementById("callBanner");
+      if (state.pendingCall) {
+        cb.classList.remove("hidden");
+        document.getElementById("callTarget").textContent = `${state.pendingCall.name} (${state.pendingCall.phone})`;
+      } else {
+        cb.classList.add("hidden");
+      }
+
+      // Habits
+      const hl = document.getElementById("habitsList");
+      hl.innerHTML = state.habits.map(h => `
+        <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+          <button onclick="toggleHabit(${h.id})" class="flex items-center gap-2.5 text-left min-w-0 flex-1">
+            <span class="text-sm ${h.done ? "text-[var(--success)]" : "text-[var(--muted-foreground)]"}">${h.done ? "☑" : "☐"}</span>
+            <span class="text-sm font-medium truncate ${h.done ? "line-through text-[var(--muted-foreground)]" : ""}">${h.title}</span>
+          </button>
+          <span class="text-xs font-mono px-2 py-0.5 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] shrink-0">${h.streak}d</span>
+        </div>
+      `).join("");
+
+      // Tasks
+      const tl = document.getElementById("tasksList");
+      tl.innerHTML = state.tasks.map(t => `
+        <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+          <button onclick="toggleTask(${t.id})" class="flex items-center gap-2.5 text-left min-w-0 flex-1">
+            <span class="text-sm ${t.done ? "text-[var(--success)]" : "text-[var(--muted-foreground)]"}">${t.done ? "☑" : "☐"}</span>
+            <span class="text-sm font-medium truncate ${t.done ? "line-through text-[var(--muted-foreground)]" : ""}">${t.title}</span>
+          </button>
+          <span class="text-xs text-[var(--muted-foreground)] shrink-0">${t.due}</span>
+        </div>
+      `).join("");
+
+      // Events
+      const el = document.getElementById("eventsList");
+      el.innerHTML = state.events.map(e => `
+        <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-[var(--background)] border border-[var(--border)]">
+          <span class="text-sm font-medium truncate">📅 ${e.title}</span>
+          <span class="text-xs font-mono text-[var(--warning)] shrink-0">${e.time}</span>
+        </div>
+      `).join("");
+
+      // History
+      const hist = document.getElementById("historyList");
+      hist.innerHTML = state.history.length
+        ? state.history.map(item => `
+          <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-1">
+            <div class="flex justify-between text-xs text-[var(--muted-foreground)]">
+              <span class="font-mono">${item.lang} · ${item.intent}</span>
+              <span>${item.time}</span>
+            </div>
+            <div class="text-sm font-semibold text-[var(--primary)]">${item.raw}</div>
+            <div class="text-xs text-[var(--foreground)]">${item.reply}</div>
+          </div>
+        `).join("")
+        : `<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No commands yet — tap a quick chip or speak to Xyro!</div>`;
+
+      // Contacts
+      const cl = document.getElementById("contactsList");
+      cl.innerHTML = state.contacts.map(c => `
+        <button onclick="parseAndExecute('call ${c.aliases[0]}')" class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] text-left hover:border-[var(--primary)] transition">
+          <div class="text-sm font-semibold">${c.name}</div>
+          <div class="text-xs text-[var(--muted-foreground)] font-mono">${c.phone}</div>
+        </button>
+      `).join("");
+    }
+
+    window.toggleHabit = (id) => {
+      const h = state.habits.find(x => x.id === id);
+      if (h) { h.done = !h.done; h.streak = Math.max(0, h.streak + (h.done ? 1 : -1)); render(); }
+    };
+    window.toggleTask = (id) => {
+      const t = state.tasks.find(x => x.id === id);
+      if (t) { t.done = !t.done; render(); }
+    };
+
+    // Quick Chips
+    const chips = [
+      "light chalu kar do",
+      "टॉर्च बंद करो",
+      "volume 80%",
+      "Wi-Fi kholo",
+      "niche scroll karo",
+      "WhatsApp kholo",
+      "Mummy ko call karo",
+      "Taj Mahal ka rasta",
+      "Python kya hai",
+      "add habit Meditation",
+      "kal subah 9 baje meeting jodo",
+      "Hey Xyro light chalu kar do",
+      "subah 7 baje alarm lagao"
+    ];
+    const chipBox = document.getElementById("quickChips");
+    chips.forEach(c => {
+      const btn = document.createElement("button");
+      btn.className = "px-2.5 py-1 rounded-full text-xs bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] transition";
+      btn.textContent = c;
+      btn.onclick = () => parseWithOptionalWake(c);
+      chipBox.appendChild(btn);
+    });
+
+    // 5 Selectable Home Screen Avatars (matching native Android drawables)
+    const avatarList = [
+      {
+        id: "bot", name: "Astra Bot",
+        svg: `<svg viewBox="0 0 96 96" class="w-full h-full"><circle cx="48" cy="48" r="44" fill="#0F172A"/><line x1="48" y1="14" x2="48" y2="24" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round"/><circle cx="48" cy="9" r="5" fill="#22D3EE"/><rect x="12" y="44" width="12" height="18" rx="4" fill="#6366F1"/><rect x="72" y="44" width="12" height="18" rx="4" fill="#6366F1"/><rect x="16" y="24" width="64" height="56" rx="14" fill="#E2E8F0"/><rect x="20" y="36" width="56" height="30" rx="8" fill="#090D16"/><circle cx="37" cy="45" r="6" fill="#22D3EE"/><circle cx="59" cy="45" r="6" fill="#22D3EE"/><circle cx="35.5" cy="43" r="2" fill="#FFF"/><circle cx="57.5" cy="43" r="2" fill="#FFF"/><path d="M41 58 Q48 63 55 58" stroke="#34D399" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`
+      },
+      {
+        id: "core", name: "Xyro Core",
+        svg: `<svg viewBox="0 0 96 96" class="w-full h-full"><circle cx="48" cy="48" r="44" fill="#0F172A"/><circle cx="48" cy="48" r="38" fill="#1E293B"/><ellipse cx="48" cy="48" rx="34" ry="14" transform="rotate(-20 48 48)" stroke="#22D3EE" stroke-width="2.5" fill="none"/><path d="M48 16 L56 40 L80 48 L56 56 L48 80 L40 56 L16 48 L40 40 Z" fill="#22D3EE"/><path d="M48 28 L53 43 L68 48 L53 53 L48 68 L43 53 L28 48 L43 43 Z" fill="#6366F1"/><circle cx="48" cy="48" r="9" fill="#F8FAFC"/></svg>`
+      },
+      {
+        id: "fox", name: "Vayu Fox",
+        svg: `<svg viewBox="0 0 96 96" class="w-full h-full"><circle cx="48" cy="48" r="44" fill="#0B1320"/><path d="M22 42 L20 14 L42 30 Z" fill="#10B981"/><path d="M25 38 L24 22 L38 32 Z" fill="#065F46"/><path d="M74 42 L76 14 L54 30 Z" fill="#10B981"/><path d="M71 38 L72 22 L58 32 Z" fill="#065F46"/><path d="M48 26 L74 42 L68 66 L48 80 L28 66 L22 42 Z" fill="#14B8A6"/><path d="M22 48 L48 58 L48 80 L28 66 Z" fill="#E2E8F0"/><path d="M74 48 L48 58 L48 80 L68 66 Z" fill="#CBD5E1"/><path d="M31 46 L42 50 L33 53 Z" fill="#090D16"/><path d="M65 46 L54 50 L63 53 Z" fill="#090D16"/><circle cx="34" cy="48" r="2.5" fill="#22D3EE"/><circle cx="62" cy="48" r="2.5" fill="#22D3EE"/><path d="M43 69 L53 69 L48 76 Z" fill="#0F172A"/></svg>`
+      },
+      {
+        id: "lotus", name: "Chakra Lotus",
+        svg: `<svg viewBox="0 0 96 96" class="w-full h-full"><circle cx="48" cy="48" r="44" fill="#160F29"/><circle cx="48" cy="48" r="34" stroke="#A78BFA" stroke-width="1.5" stroke-opacity="0.5" fill="none"/><path d="M48 74 C26 64 16 46 24 32 C34 34 44 48 48 74 Z" fill="#7C3AED"/><path d="M48 74 C70 64 80 46 72 32 C62 34 52 48 48 74 Z" fill="#7C3AED"/><path d="M48 74 C34 58 28 38 36 22 C44 30 48 48 48 74 Z" fill="#C084FC"/><path d="M48 74 C62 58 68 38 60 22 C52 30 48 48 48 74 Z" fill="#C084FC"/><path d="M48 76 C36 58 36 30 48 16 C60 30 60 58 48 76 Z" fill="#F472B6"/><circle cx="48" cy="46" r="7" fill="#FBBF24"/><circle cx="48" cy="46" r="3" fill="#FEF3C7"/></svg>`
+      },
+      {
+        id: "astro", name: "Nova Astro",
+        svg: `<svg viewBox="0 0 96 96" class="w-full h-full"><circle cx="48" cy="48" r="44" fill="#0B1120"/><circle cx="20" cy="22" r="2" fill="#FDE68A"/><circle cx="78" cy="24" r="1.8" fill="#FFF"/><circle cx="72" cy="72" r="1.8" fill="#38BDF8"/><path d="M22 82 C24 68 35 64 48 64 C61 64 72 68 74 82 Z" fill="#CBD5E1"/><rect x="34" y="69" width="28" height="5" fill="#F59E0B"/><circle cx="48" cy="43" r="25" fill="#F1F5F9"/><ellipse cx="48" cy="42" rx="18" ry="15" fill="#1E1B4B"/><path d="M36 36 A12 10 0 0 1 47 30" stroke="#FBBF24" stroke-width="2.5" stroke-linecap="round" fill="none"/><circle cx="56" cy="42" r="3" fill="#22D3EE"/></svg>`
+      }
+    ];
+    let selectedAvatarId = "bot";
+
+    function renderAvatars() {
+      const current = avatarList.find(a => a.id === selectedAvatarId) || avatarList[0];
+      document.getElementById("avatarDisplay").innerHTML = current.svg;
+      document.getElementById("avatarName").textContent = current.name;
+      const picker = document.getElementById("avatarPicker");
+      picker.innerHTML = "";
+      avatarList.forEach(av => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.title = av.name;
+        b.className = av.id === selectedAvatarId
+          ? "w-9 h-9 rounded-full border-2 border-[var(--primary)] p-0.5 bg-[var(--background)] shrink-0 scale-105 transition"
+          : "w-8 h-8 rounded-full border border-[var(--border)] p-0.5 bg-[var(--background)] opacity-75 hover:opacity-100 shrink-0 transition";
+        b.innerHTML = av.svg;
+        b.onclick = () => { selectedAvatarId = av.id; renderAvatars(); };
+        picker.appendChild(b);
+      });
+    }
+
+    // Wake word matching mirror of WakeWordMatcher.kt
+    const wakeAliases = [
+      "hey xyro", "hi xyro", "ok xyro", "okay xyro", "suno xyro", "hello xyro",
+      "hey ziro", "ok ziro", "hey zero", "ok zero", "hey xyra", "hey jiro",
+      "सुनो ज़ायरो", "हे ज़ायरो", "सुनो जायरो", "हे जायरो", "ज़ायरो", "जायरो",
+      "xyro", "ziro", "xyra", "jiro"
+    ];
+
+    function matchWakeWord(text) {
+      const lower = text.toLowerCase().replace(/[,!?.।]+/g, " ").replace(/\s+/g, " ").trim();
+      for (const alias of wakeAliases) {
+        const idx = lower.indexOf(alias);
+        if (idx >= 0) {
+          const rem = text.slice(idx + alias.length).replace(/^[\s,:-]+/, "").trim();
+          return { detected: true, phrase: alias, remainder: rem };
+        }
+      }
+      return { detected: false, remainder: text };
+    }
+
+    function parseWithOptionalWake(text) {
+      const w = matchWakeWord(text);
+      if (w.detected) {
+        if (w.remainder) {
+          parseAndExecute(w.remainder);
+        } else {
+          state.awakeUntil = Date.now() + 8000;
+          document.getElementById("statusLabel").textContent = "· AWAKE (Speak command)";
+          document.getElementById("replyText").textContent = "Haan boliye! I'm listening for your command.";
+          speak("Haan boliye", "HINGLISH");
+        }
+      } else {
+        parseAndExecute(text);
+      }
+    }
+
+    // Events
+    document.getElementById("cmdForm").onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("cmdInput");
+      parseWithOptionalWake(inp.value);
+      inp.value = "";
+    };
+    document.getElementById("torchBtn").onclick = () => parseAndExecute("torch toggle");
+    document.getElementById("callConfirmBtn").onclick = () => {
+      if (state.pendingCall) {
+        showBanner("Calling...", `Dialing ${state.pendingCall.name} (${state.pendingCall.phone})`);
+        state.pendingCall = null;
+        render();
+      }
+    };
+    document.getElementById("callCancelBtn").onclick = () => { state.pendingCall = null; render(); };
+
+    document.getElementById("ttsToggle").onclick = (e) => {
+      state.tts = !state.tts;
+      e.target.textContent = state.tts ? "🔊 Voice Reply: ON" : "🔇 Voice Reply: OFF";
+    };
+    document.getElementById("micLangBtn").onclick = (e) => {
+      state.micLocale = state.micLocale === "hi-IN" ? "en-IN" : "hi-IN";
+      e.target.textContent = state.micLocale === "hi-IN" ? "HI / EN" : "EN-IN";
+    };
+
+    // Browser Voice Recognition + Continuous Hands-Free Wake Word Mode
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let handsFreeRec = null;
+    let handsFreeActive = false;
+
+    function updateHandsFreeBtn() {
+      const btn = document.getElementById("handsFreeBtn");
+      const st = document.getElementById("statusLabel");
+      if (handsFreeActive) {
+        btn.textContent = "🎙️ Hands-Free: ON";
+        btn.className = "px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--success)]/15 border border-[var(--success)] text-[var(--success)] transition";
+        st.textContent = "· Listening for 'Hey Xyro'";
+      } else {
+        btn.textContent = "🎙️ Hands-Free: OFF";
+        btn.className = "px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] transition";
+        st.textContent = "· Ready";
+      }
+    }
+
+    document.getElementById("handsFreeBtn").onclick = () => {
+      const st = document.getElementById("statusLabel");
+      if (!SpeechRec) {
+        st.textContent = "· Browser Mic Unsupported";
+        return;
+      }
+      if (handsFreeActive) {
+        handsFreeActive = false;
+        try { handsFreeRec && handsFreeRec.stop(); } catch (_) {}
+        handsFreeRec = null;
+        updateHandsFreeBtn();
+        return;
+      }
+      handsFreeActive = true;
+      updateHandsFreeBtn();
+      startHandsFreeLoop();
+    };
+
+    function startHandsFreeLoop() {
+      if (!handsFreeActive || !SpeechRec) return;
+      try {
+        handsFreeRec = new SpeechRec();
+        handsFreeRec.lang = state.micLocale;
+        handsFreeRec.continuous = true;
+        handsFreeRec.interimResults = false;
+        handsFreeRec.onresult = (ev) => {
+          const text = ev.results[ev.results.length - 1][0].transcript.trim();
+          const st = document.getElementById("statusLabel");
+          if (state.awakeUntil && Date.now() < state.awakeUntil) {
+            state.awakeUntil = 0;
+            st.textContent = `· Heard "${text}"`;
+            parseAndExecute(text);
+          } else {
+            const w = matchWakeWord(text);
+            if (w.detected) {
+              if (w.remainder) {
+                st.textContent = `· Wake → "${w.remainder}"`;
+                parseAndExecute(w.remainder);
+              } else {
+                state.awakeUntil = Date.now() + 8000;
+                st.textContent = "· AWAKE (Speak command)";
+                document.getElementById("replyText").textContent = "Haan boliye! I'm listening.";
+                speak("Haan boliye", "HINGLISH");
+              }
+            }
+          }
+        };
+        handsFreeRec.onend = () => {
+          if (handsFreeActive) setTimeout(startHandsFreeLoop, 250);
+        };
+        handsFreeRec.onerror = () => {
+          if (handsFreeActive) setTimeout(startHandsFreeLoop, 800);
+        };
+        handsFreeRec.start();
+      } catch (_) {}
+    }
+
+    document.getElementById("micBtn").onclick = () => {
+      const st = document.getElementById("statusLabel");
+      if (!SpeechRec) {
+        st.textContent = "· Browser Mic Unsupported";
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = state.micLocale;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      st.textContent = `· Listening (${state.micLocale})...`;
+      rec.onresult = (ev) => {
+        const text = ev.results[0][0].transcript;
+        st.textContent = `· Heard: "${text}"`;
+        parseWithOptionalWake(text);
+      };
+      rec.onerror = () => { st.textContent = "· Mic error — type below"; };
+      rec.onend = () => { if (st.textContent.includes("Listening (")) st.textContent = "· Ready"; };
+      rec.start();
+    };
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach(b => {
+          b.classList.remove("border-[var(--primary)]", "text-[var(--primary)]");
+          b.classList.add("border-transparent", "text-[var(--muted-foreground)]");
+        });
+        btn.classList.add("border-[var(--primary)]", "text-[var(--primary)]");
+        btn.classList.remove("border-transparent", "text-[var(--muted-foreground)]");
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
+        document.getElementById("panel-" + target).classList.remove("hidden");
+      };
+    });
+
+    renderAvatars();
+    render();
+
+    // Full-Screen Avatar Stage Preview (mirrors Xyro v1.1 Home Screen)
+    const stageColors = {
+      bot: "radial-gradient(circle at 50% 42%, #1E3A5F 0%, #0E172A 48%, #060911 100%)",
+      core: "radial-gradient(circle at 50% 42%, #0E4A5C 0%, #131936 48%, #060911 100%)",
+      fox: "radial-gradient(circle at 50% 42%, #0B4F3E 0%, #0B1F24 48%, #060911 100%)",
+      lotus: "radial-gradient(circle at 50% 42%, #4C1D95 0%, #1F1238 48%, #090612 100%)",
+      astro: "radial-gradient(circle at 50% 42%, #312E81 0%, #14182D 48%, #050811 100%)"
+    };
+
+    const overlay = document.createElement("div");
+    overlay.id = "fsStage";
+    overlay.className = "hidden fixed inset-0 z-50 flex flex-col items-center justify-between p-6 text-[var(--foreground)]";
+    overlay.style.background = stageColors.bot;
+    overlay.innerHTML = `
+      <div class="w-full max-w-2xl flex items-center justify-between">
+        <div class="font-bold text-lg text-[#F8FAFC]">✦ Xyro</div>
+        <button id="exitFsBtn" class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#182235] border border-[#334155] text-[#22D3EE]">⤡ Exit Fullscreen</button>
+      </div>
+      <div class="flex flex-col items-center gap-4 my-auto">
+        <div class="relative flex items-center justify-center">
+          <div class="w-80 h-80 sm:w-96 sm:h-96 rounded-full border border-[#22D3EE]/30 bg-[#22D3EE]/5 animate-pulse flex items-center justify-center">
+            <div class="w-64 h-64 sm:w-72 sm:h-72 rounded-full border border-[#22D3EE]/50 bg-[#22D3EE]/10 flex items-center justify-center">
+              <button id="fsAvatarTap" class="w-56 h-56 sm:w-64 sm:h-64 rounded-full overflow-hidden hover:scale-105 active:scale-95 transition"></button>
+            </div>
+          </div>
+        </div>
+        <div id="fsAvatarName" class="text-2xl font-bold text-[#F8FAFC]">Astra Bot</div>
+        <div id="fsReply" class="text-sm text-[#94A3B8] max-w-md text-center px-4">Tap your avatar &amp; say "Hey Xyro light chalu kar do"</div>
+      </div>
+      <div id="fsAvatarPicker" class="flex items-center gap-3 p-2.5 rounded-full bg-[#0D1322]/85 border border-[#334155]"></div>
+    `;
+    document.body.appendChild(overlay);
+
+    function syncFsStage() {
+      const av = avatarList.find(a => a.id === selectedAvatarId) || avatarList[0];
+      overlay.style.background = stageColors[av.id] || stageColors.bot;
+      document.getElementById("fsAvatarTap").innerHTML = av.svg;
+      document.getElementById("fsAvatarName").textContent = av.name;
+      document.getElementById("fsReply").textContent = document.getElementById("replyText").textContent;
+      const box = document.getElementById("fsAvatarPicker");
+      box.innerHTML = "";
+      avatarList.forEach(item => {
+        const b = document.createElement("button");
+        b.className = item.id === selectedAvatarId
+          ? "w-11 h-11 rounded-full border-2 border-[#22D3EE] p-0.5 scale-110 transition"
+          : "w-10 h-10 rounded-full border border-[#334155] p-0.5 opacity-70 hover:opacity-100 transition";
+        b.innerHTML = item.svg;
+        b.onclick = () => { selectedAvatarId = item.id; renderAvatars(); syncFsStage(); };
+        box.appendChild(b);
+      });
+    }
+
+    document.getElementById("fullscreenAvatarBtn").onclick = () => {
+      syncFsStage();
+      overlay.classList.remove("hidden");
+    };
+    document.getElementById("exitFsBtn").onclick = () => overlay.classList.add("hidden");
+    document.getElementById("fsAvatarTap").onclick = () => {
+      document.getElementById("micBtn").click();
+      setTimeout(syncFsStage, 1200);
+    };
+  </script>
+</body>
+</html>

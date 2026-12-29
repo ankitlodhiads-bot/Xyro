@@ -1,0 +1,117 @@
+package com.xyro.assistant.nlu
+
+import com.xyro.assistant.model.AdjustAction
+import com.xyro.assistant.model.LanguageMode
+import com.xyro.assistant.model.ResearchSource
+import com.xyro.assistant.model.ScrollDirection
+import com.xyro.assistant.model.SettingTarget
+import com.xyro.assistant.model.ToggleState
+import com.xyro.assistant.model.XyroIntent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class XyroNluEngineTest {
+
+    @Test
+    fun `hinglish light chalu kar do turns torch ON`() {
+        val parsed = XyroNluEngine.parse("light chalu kar do")
+        assertEquals(LanguageMode.HINGLISH, parsed.detectedLanguage)
+        assertEquals(XyroIntent.Torch(ToggleState.ON), parsed.intent)
+    }
+
+    @Test
+    fun `devanagari hindi torch on and off`() {
+        val on = XyroNluEngine.parse("लाइट चालू कर दो")
+        assertEquals(LanguageMode.HINDI, on.detectedLanguage)
+        assertEquals(XyroIntent.Torch(ToggleState.ON), on.intent)
+
+        val off = XyroNluEngine.parse("टॉर्च बंद करो")
+        assertEquals(LanguageMode.HINDI, off.detectedLanguage)
+        assertEquals(XyroIntent.Torch(ToggleState.OFF), off.intent)
+    }
+
+    @Test
+    fun `english flashlight off`() {
+        val parsed = XyroNluEngine.parse("turn off flashlight")
+        assertEquals(LanguageMode.ENGLISH, parsed.detectedLanguage)
+        assertEquals(XyroIntent.Torch(ToggleState.OFF), parsed.intent)
+    }
+
+    @Test
+    fun `volume and brightness controls`() {
+        val volUp = XyroNluEngine.parse("awaaz badhao")
+        assertEquals(XyroIntent.Volume(AdjustAction.UP, null), volUp.intent)
+
+        val volPct = XyroNluEngine.parse("set volume to 65%")
+        assertEquals(XyroIntent.Volume(AdjustAction.SET_PERCENT, 65), volPct.intent)
+
+        val bright = XyroNluEngine.parse("brightness 40%")
+        assertEquals(XyroIntent.Brightness(AdjustAction.SET_PERCENT, 40), bright.intent)
+
+        val mute = XyroNluEngine.parse("phone mute karo")
+        assertEquals(XyroIntent.Volume(AdjustAction.MUTE, null), mute.intent)
+    }
+
+    @Test
+    fun `settings intents`() {
+        val wifi = XyroNluEngine.parse("wifi kholo")
+        assertEquals(XyroIntent.OpenSetting(SettingTarget.WIFI, ToggleState.ON), wifi.intent)
+
+        val bt = XyroNluEngine.parse("open bluetooth settings")
+        assertEquals(XyroIntent.OpenSetting(SettingTarget.BLUETOOTH, null), bt.intent)
+
+        val dnd = XyroNluEngine.parse("dnd chalu karo")
+        assertEquals(XyroIntent.SetDnd(ToggleState.ON), dnd.intent)
+    }
+
+    @Test
+    fun `app automation open close scroll tap back home`() {
+        assertEquals(XyroIntent.OpenApp("whatsapp"), XyroNluEngine.parse("whatsapp kholo").intent)
+        assertEquals(XyroIntent.OpenApp("instagram"), XyroNluEngine.parse("open instagram").intent)
+        assertEquals(XyroIntent.Scroll(ScrollDirection.DOWN), XyroNluEngine.parse("niche scroll karo").intent)
+        assertEquals(XyroIntent.Scroll(ScrollDirection.UP), XyroNluEngine.parse("ऊपर स्क्रॉल करो").intent)
+        assertEquals(XyroIntent.GoHome, XyroNluEngine.parse("home screen pe jao").intent)
+        assertEquals(XyroIntent.GoBack, XyroNluEngine.parse("peeche jao").intent)
+        assertEquals(XyroIntent.CloseApp, XyroNluEngine.parse("close app").intent)
+        assertEquals(XyroIntent.TapText("send"), XyroNluEngine.parse("tap send").intent)
+    }
+
+    @Test
+    fun `voice calls in hinglish hindi and english`() {
+        assertEquals(XyroIntent.CallContact("mummy"), XyroNluEngine.parse("Mummy ko call karo").intent)
+        assertEquals(XyroIntent.CallContact("mummy"), XyroNluEngine.parse("मम्मी को कॉल करो").intent)
+        assertEquals(XyroIntent.CallContact("rahul"), XyroNluEngine.parse("call Rahul").intent)
+        assertEquals(XyroIntent.CallContact("9876543210"), XyroNluEngine.parse("dial 9876543210").intent)
+    }
+
+    @Test
+    fun `habits tasks and calendar intents`() {
+        val habit = XyroNluEngine.parse("add habit drink water")
+        assertTrue(habit.intent is XyroIntent.HabitAdd)
+
+        val task = XyroNluEngine.parse("add task buy groceries tomorrow")
+        assertTrue(task.intent is XyroIntent.TaskAdd)
+        assertEquals("Tomorrow", (task.intent as XyroIntent.TaskAdd).dueLabel)
+
+        val cal = XyroNluEngine.parse("kal subah 9 baje meeting calendar me jodo")
+        assertTrue(cal.intent is XyroIntent.CalendarAdd)
+    }
+
+    @Test
+    fun `maps browse research and alarms`() {
+        val map = XyroNluEngine.parse("Taj Mahal ka rasta dikhao")
+        assertTrue(map.intent is XyroIntent.MapAction)
+        assertTrue((map.intent as XyroIntent.MapAction).navigate)
+
+        val yt = XyroNluEngine.parse("YouTube pe lofi music chalao")
+        assertTrue(yt.intent is XyroIntent.WebResearch)
+        assertEquals(ResearchSource.YOUTUBE, (yt.intent as XyroIntent.WebResearch).source)
+
+        val alarm = XyroNluEngine.parse("subah 7 baje gym alarm lagao")
+        assertEquals(XyroIntent.SetAlarm(7, 0, "Gym"), alarm.intent)
+
+        val timer = XyroNluEngine.parse("5 minute ka timer lagao")
+        assertEquals(XyroIntent.SetTimer(300, "Xyro Timer"), timer.intent)
+    }
+}

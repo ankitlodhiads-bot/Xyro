@@ -1,0 +1,717 @@
+package com.xyro.assistant.nlu
+
+import com.xyro.assistant.model.AdjustAction
+import com.xyro.assistant.model.LanguageMode
+import com.xyro.assistant.model.ParsedCommand
+import com.xyro.assistant.model.ResearchSource
+import com.xyro.assistant.model.ScrollDirection
+import com.xyro.assistant.model.SettingTarget
+import com.xyro.assistant.model.ToggleState
+import com.xyro.assistant.model.XyroIntent
+import java.util.Locale
+
+/**
+ * Pure Kotlin offline NLU engine supporting English, Devanagari Hindi, and Hinglish.
+ * Zero network or API key required.
+ */
+object XyroNluEngine {
+
+    private val devanagariPhraseMap = listOf(
+        "लाइट चालू कर दो" to "light chalu kar do",
+        "लाइट ऑन कर दो" to "light on kar do",
+        "लाइट बंद कर दो" to "light band kar do",
+        "लाइट ऑफ कर दो" to "light off kar do",
+        "टॉर्च चालू करो" to "torch chalu karo",
+        "टॉर्च चालू कर दो" to "torch chalu kar do",
+        "टॉर्च बंद करो" to "torch band karo",
+        "टॉर्च बंद कर दो" to "torch band kar do",
+        "बत्ती जलाओ" to "batti jalao",
+        "बत्ती बुझाओ" to "batti bujhao",
+        "फ़्लैशलाइट" to "flashlight",
+        "फ्लैशलाइट" to "flashlight",
+        "टॉर्च" to "torch",
+        "लाइट" to "light",
+        "रोशनी" to "roshni",
+        "बत्ती" to "batti",
+        "वाई-फाई" to "wifi",
+        "वाईफाई" to "wifi",
+        "वाइफाई" to "wifi",
+        "ब्लूटूथ" to "bluetooth",
+        "हॉटस्पॉट" to "hotspot",
+        "मोबाइल डेटा" to "mobile data",
+        "इंटरनेट" to "internet",
+        "एयरप्लेन मोड" to "airplane mode",
+        "फ्लाइट मोड" to "flight mode",
+        "डू नॉट डिस्टर्ब" to "dnd",
+        "साइलेंट" to "silent",
+        "म्यूट" to "mute",
+        "अनम्यूट" to "unmute",
+        "आवाज़" to "awaaz",
+        "आवाज" to "awaaz",
+        "वॉल्यूम" to "volume",
+        "साउंड" to "sound",
+        "ब्राइटनेस" to "brightness",
+        "चमक" to "chamak",
+        "ऑटो रोटेट" to "auto rotate",
+        "बैटरी" to "battery",
+        "लोकेशन" to "location",
+        "जीपीएस" to "gps",
+        "स्टोरेज" to "storage",
+        "डिस्प्ले" to "display",
+        "डार्क मोड" to "dark mode",
+        "सेटिंग्स" to "settings",
+        "सेटिंग" to "setting",
+        "नोटिफिकेशन" to "notification",
+        "एक्सेसिबिलिटी" to "accessibility",
+        "सिक्योरिटी" to "security",
+        "स्क्रॉल" to "scroll",
+        "नीचे" to "niche",
+        "ऊपर" to "upar",
+        "बाएं" to "left",
+        "दाएं" to "right",
+        "होम" to "home",
+        "घर" to "home",
+        "बैक" to "back",
+        "पीछे" to "peeche",
+        "रिसेंट" to "recents",
+        "स्क्रीन लॉक" to "lock screen",
+        "लॉक" to "lock",
+        "स्क्रीनशॉट" to "screenshot",
+        "स्क्रीन शॉट" to "screenshot",
+        "कॉल" to "call",
+        "फोन" to "phone",
+        "फ़ोन" to "phone",
+        "डायल" to "dial",
+        "मैसेज" to "message",
+        "संदेश" to "message",
+        "भेजो" to "bhejo",
+        "अलार्म" to "alarm",
+        "टाइमर" to "timer",
+        "सुबह" to "subah",
+        "शाम" to "shaam",
+        "रात" to "raat",
+        "दोपहर" to "dopahar",
+        "बजे" to "baje",
+        "मिनट" to "minute",
+        "सेकंड" to "second",
+        "घंटे" to "hour",
+        "घंटा" to "hour",
+        "आज" to "aaj",
+        "कल" to "kal",
+        "हैबिट" to "habit",
+        "आदत" to "habit",
+        "टास्क" to "task",
+        "काम" to "task",
+        "कैलेंडर" to "calendar",
+        "मीटिंग" to "meeting",
+        "इवेंट" to "event",
+        "रिमाइंडर" to "reminder",
+        "मैप" to "map",
+        "रास्ता" to "rasta",
+        "नेविगेट" to "navigate",
+        "सर्च" to "search",
+        "खोजो" to "search",
+        "रिसर्च" to "research",
+        "यूट्यूब" to "youtube",
+        "व्हाट्सएप" to "whatsapp",
+        "व्हाट्सऐप" to "whatsapp",
+        "इंस्टाग्राम" to "instagram",
+        "क्रोम" to "chrome",
+        "कैमरा" to "camera",
+        "गैलरी" to "gallery",
+        "गूगल" to "google",
+        "विकिपीडिया" to "wikipedia",
+        "कैलकुलेटर" to "calculator",
+        "खोलो" to "kholo",
+        "खोल" to "khol",
+        "चालू" to "chalu",
+        "ऑन" to "on",
+        "बंद" to "band",
+        "ऑफ" to "off",
+        "जलाओ" to "jalao",
+        "जला" to "jala",
+        "बुझाओ" to "bujhao",
+        "बढ़ाओ" to "badhao",
+        "बढाओ" to "badhao",
+        "कम" to "kam",
+        "धीमा" to "kam",
+        "ज्यादा" to "zyada",
+        "ज़्यादा" to "zyada",
+        "फुल" to "full",
+        "पूरा" to "full",
+        "जोड़ो" to "jodo",
+        "जोड़" to "jod",
+        "ऐड" to "add",
+        "दिखाओ" to "dikhao",
+        "बताओ" to "batao",
+        "क्या है" to "kya hai",
+        "के बारे में" to "ke baare me",
+        "लगाओ" to "lagao",
+        "लगा" to "laga",
+        "करो" to "karo",
+        "कर दो" to "kar do",
+        "दो" to "do",
+        "को" to "ko",
+        "का" to "ka",
+        "की" to "ki",
+        "के" to "ke",
+        "पर" to "par",
+        "पे" to "pe",
+        "में" to "me",
+        "मम्मी" to "mummy",
+        "पापा" to "papa",
+        "भैया" to "bhaiya",
+        "दीदी" to "didi",
+        "दोस्त" to "dost",
+        "समय" to "time",
+        "टाइम" to "time",
+        "तारीख" to "date",
+        "नमस्ते" to "namaste",
+        "हैलो" to "hello",
+        "हाय" to "hi",
+        "मदद" to "help",
+        "जाओ" to "jao",
+        "चलो" to "chalo",
+        "दबाओ" to "dabao",
+        "क्लिक" to "click",
+        "टैप" to "tap",
+        "ओपन" to "open",
+        "क्लोज" to "close"
+    )
+
+    private val hinglishMarkers = setOf(
+        "kar", "karo", "kardo", "kholo", "khol", "band", "bund", "chalu", "chaalu",
+        "jalao", "jala", "bujhao", "bujha", "badhao", "ghatao", "kam", "zyada",
+        "ko", "ka", "ki", "ke", "pe", "me", "mein", "batao", "dikhao", "lagao",
+        "laga", "bhejo", "jodo", "niche", "upar", "peeche", "aaj", "kal", "subah",
+        "shaam", "raat", "baje", "awaaz", "awaz", "batti", "roshni", "rasta",
+        "mera", "meri", "mere", "yaar", "bhai", "suno", "zara", "dijiye", "chahiye",
+        "dabao", "kya", "hai", "baare", "jao", "chalo", "namaste", "shukriya", "dhanyavad"
+    )
+
+    private val devanagariRegex = Regex("[\\u0900-\\u097F]")
+    private val percentRegex = Regex("(\\d{1,3})\\s*(%|percent|pratishat|फीसदी)?")
+    private val timeRegex = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?", RegexOption.IGNORE_CASE)
+    private val timerRegex = Regex("(\\d+)\\s*(second|sec|s|minute|min|m|hour|hr|h|ghante|ghanta)", RegexOption.IGNORE_CASE)
+    private val urlRegex = Regex("(https?://\\S+|\\b[a-z0-9-]+\\.(com|in|org|net|io|co|edu|gov)(/\\S*)?)", RegexOption.IGNORE_CASE)
+
+    fun parse(rawInput: String): ParsedCommand {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            return ParsedCommand(trimmed, "", LanguageMode.ENGLISH, XyroIntent.Help, 0f)
+        }
+
+        val language = detectLanguage(trimmed)
+        val normalized = normalize(trimmed)
+        val tokens = normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
+
+        // Ordered from highest-specificity intents to broader fallback intents
+        val (intent, confidence) = matchIntent(trimmed, normalized, tokens)
+
+        return ParsedCommand(
+            rawText = trimmed,
+            normalizedText = normalized,
+            detectedLanguage = language,
+            intent = intent,
+            confidence = confidence
+        )
+    }
+
+    fun detectLanguage(input: String): LanguageMode {
+        if (devanagariRegex.containsMatchIn(input)) return LanguageMode.HINDI
+        val words = input.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        val markerCount = words.count { it in hinglishMarkers }
+        return if (markerCount >= 1) LanguageMode.HINGLISH else LanguageMode.ENGLISH
+    }
+
+    fun normalize(input: String): String {
+        var text = input.lowercase(Locale.ROOT).trim()
+        // Replace Devanagari phrases first (longest first)
+        for ((hi, en) in devanagariPhraseMap) {
+            if (text.contains(hi)) {
+                text = text.replace(hi, " $en ")
+            }
+        }
+        // Normalize common punctuation & wake word prefixes
+        text = text.replace(Regex("[,!?।]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        text = text.replace(Regex("^(hey|hi|ok|hello|suno|please|plz|zara|xyro|xyra|jiro)\\s+"), "")
+            .replace(Regex("^(xyro|xyra|jiro)\\s+"), "")
+            .trim()
+        // Normalize colloquial Hinglish variations safely using word boundaries
+        text = text
+            .replace(Regex("\\bband\\s+kar(?:\\s*do|o)?\\b"), "band")
+            .replace(Regex("\\bchalu\\s+kar(?:\\s*do|o)?\\b"), "chalu")
+            .replace(Regex("\\bon\\s+kar(?:\\s*do|o)?\\b"), "on")
+            .replace(Regex("\\boff\\s+kar(?:\\s*do|o)?\\b"), "off")
+            .replace(Regex("\\bkar\\s+do\\b"), "kardo")
+            .replace("wi fi", "wifi")
+            .replace("wi-fi", "wifi")
+            .replace("blue tooth", "bluetooth")
+            .replace("air plane", "airplane")
+            .replace("flight mode", "airplane mode")
+            .replace("you tube", "youtube")
+            .replace("whats app", "whatsapp")
+            .replace("insta gram", "instagram")
+            .replace("flash light", "flashlight")
+            .replace("do not disturb", "dnd")
+            .replace("auto-rotate", "auto rotate")
+            .replace("screen shot", "screenshot")
+            .replace("g pay", "gpay")
+            .replace("google pay", "gpay")
+            .replace("phone pe", "phonepe")
+            .replace("chaalu", "chalu")
+            .replace("awaz", "awaaz")
+            .replace("bund", "band")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return text
+    }
+
+    private fun matchIntent(raw: String, n: String, tokens: Set<String>): Pair<XyroIntent, Float> {
+        // 1. Greeting
+        if (n in setOf("hi", "hello", "hey", "namaste", "namaskar", "good morning", "good evening", "good afternoon", "good night", "kaise ho", "kya haal hai")) {
+            return XyroIntent.Greeting to 0.96f
+        }
+
+        // 2. Help / capabilities
+        if (n in setOf("help", "madad", "commands", "what can you do", "kya kar sakte ho", "kya kar sakti ho", "features")) {
+            return XyroIntent.Help to 0.95f
+        }
+
+        // 3. Torch / Flashlight (highest user priority example: "light chalu kar do")
+        if (containsAnyWord(tokens, "torch", "flashlight", "flash", "batti", "light", "roshni") &&
+            !containsAnyWord(tokens, "brightness", "chamak", "display", "screen", "airplane", "flight")
+        ) {
+            val isLightAmbiguous = "light" in tokens && !containsAnyWord(tokens, "torch", "flashlight", "flash", "batti")
+            val hasToggleHint = hasOnSignal(n, tokens) || hasOffSignal(n, tokens) || "toggle" in tokens
+            if (!isLightAmbiguous || hasToggleHint) {
+                val state = resolveToggleState(n, tokens)
+                return XyroIntent.Torch(state) to 0.97f
+            }
+        }
+
+        // 4. Screenshot & Lock Screen
+        if (n.contains("screenshot") || n.contains("screen capture") || n.contains("photo lo screen")) {
+            return XyroIntent.TakeScreenshot to 0.95f
+        }
+        if (n.contains("lock screen") || n == "lock" || n.contains("screen lock") || n.contains("phone lock")) {
+            return XyroIntent.LockScreen to 0.93f
+        }
+
+        // 5. Scroll automation
+        if (n.contains("scroll") || n.contains("niche jao") || n.contains("upar jao") || n.contains("neeche jao") || n.contains("swipe")) {
+            val direction = when {
+                containsAny(n, "top", "sabse upar", "start") -> ScrollDirection.TOP
+                containsAny(n, "bottom", "end", "sabse niche", "sabse neeche") -> ScrollDirection.BOTTOM
+                containsAny(n, "up", "upar", "above") -> ScrollDirection.UP
+                containsAny(n, "left", "baaye", "baayein", "baen") -> ScrollDirection.LEFT
+                containsAny(n, "right", "daaye", "daayein", "daen") -> ScrollDirection.RIGHT
+                else -> ScrollDirection.DOWN
+            }
+            return XyroIntent.Scroll(direction) to 0.95f
+        }
+
+        // 6. Tap / Click text on screen
+        val tapMatch = Regex("^(?:tap|click|press|select|dabao)\\s+(?:on\\s+|pe\\s+|par\\s+)?(.+)$").find(n)
+            ?: Regex("^(.+?)\\s+(?:pe|par)\\s+(?:tap|click|dabao)(?:\\s+karo|\\s+kardo)?$").find(n)
+        if (tapMatch != null) {
+            val target = tapMatch.groupValues[1].replace(Regex("\\s+(karo|kardo|button|pe|par)$"), "").trim()
+            if (target.isNotEmpty() && target !in setOf("it", "this")) {
+                return XyroIntent.TapText(target) to 0.88f
+            }
+        }
+
+        // 7. System Navigation (Home / Back / Recents / Notifications / Quick Settings / Close App)
+        if (containsAny(n, "notification panel", "notifications kholo", "show notifications", "open notifications", "notification dikhao", "notification bar")) {
+            return XyroIntent.OpenNotifications to 0.94f
+        }
+        if (containsAny(n, "quick settings", "control center", "control panel", "quick panel")) {
+            return XyroIntent.OpenQuickSettings to 0.94f
+        }
+        if (containsAny(n, "recents", "recent apps", "recent kholo", "app switcher", "background apps")) {
+            return XyroIntent.OpenRecents to 0.93f
+        }
+        if (n in setOf("home", "go home", "home jao", "home screen", "home screen pe jao", "home par jao") || n.contains("home screen kholo")) {
+            return XyroIntent.GoHome to 0.95f
+        }
+        if (n in setOf("back", "go back", "peeche", "peeche jao", "piche jao", "wapas jao", "wapis jao")) {
+            return XyroIntent.GoBack to 0.95f
+        }
+        if (containsAny(n, "close app", "app band", "close this", "exit app", "app close", "ye app band", "current app close")) {
+            return XyroIntent.CloseApp to 0.92f
+        }
+
+        // 8. Volume control
+        if (containsAnyWord(tokens, "volume", "awaaz", "sound", "mute", "unmute", "chup", "speaker") &&
+            !containsAny(n, "sound setting", "sound settings", "sound panel")
+        ) {
+            val action = parseAdjustAction(n, tokens)
+            val pct = if (action.first == AdjustAction.SET_PERCENT) action.second else null
+            return XyroIntent.Volume(action.first, pct) to 0.94f
+        }
+
+        // 9. Brightness control
+        if (containsAnyWord(tokens, "brightness", "chamak") || n.contains("screen light") || n.contains("display light")) {
+            val action = parseAdjustAction(n, tokens)
+            val pct = if (action.first == AdjustAction.SET_PERCENT) action.second else null
+            return XyroIntent.Brightness(action.first, pct) to 0.94f
+        }
+
+        // 10. Direct DND & Auto-Rotate toggles
+        if (containsAny(n, "dnd", "do not disturb", "disturb mat")) {
+            if (containsAny(n, "setting", "settings", "open")) {
+                return XyroIntent.OpenSetting(SettingTarget.DND) to 0.90f
+            }
+            return XyroIntent.SetDnd(resolveToggleState(n, tokens)) to 0.94f
+        }
+        if (containsAny(n, "auto rotate", "rotation", "screen rotate")) {
+            return XyroIntent.SetAutoRotate(resolveToggleState(n, tokens)) to 0.93f
+        }
+
+        // 11. Settings panel & toggle intents
+        val settingTarget = detectSettingTarget(n, tokens)
+        if (settingTarget != null) {
+            val reqState = when {
+                hasOffSignal(n, tokens) -> ToggleState.OFF
+                hasOnSignal(n, tokens) && !containsAny(n, "setting", "settings", "open setting") -> ToggleState.ON
+                else -> null
+            }
+            return XyroIntent.OpenSetting(settingTarget, reqState) to 0.92f
+        }
+
+        // 12. Time / Date / Battery status
+        if (containsAny(n, "what time", "time kya", "kitne baje", "samay", "aaj ki date", "today date", "date kya", "kya tareekh", "tarikh")) {
+            return XyroIntent.ShowTimeDate to 0.92f
+        }
+        if (containsAny(n, "battery", "charge kitna", "charging status", "battery kitni")) {
+            return XyroIntent.ShowBattery to 0.92f
+        }
+
+        // 13. Timer
+        if (n.contains("timer")) {
+            val m = timerRegex.find(n)
+            val seconds = if (m != null) {
+                val value = m.groupValues[1].toIntOrNull() ?: 60
+                val unit = m.groupValues[2].lowercase(Locale.ROOT)
+                when {
+                    unit.startsWith("h") || unit.startsWith("ghant") -> value * 3600
+                    unit.startsWith("m") -> value * 60
+                    else -> value
+                }
+            } else 60
+            return XyroIntent.SetTimer(seconds, "Xyro Timer") to 0.93f
+        }
+
+        // 14. Alarm
+        if (n.contains("alarm") || n.contains("jaga dena") || n.contains("utha dena")) {
+            val (hour24, minute) = parseTime(n)
+            val label = if (containsAny(n, "gym", "workout", "study", "office", "medicine", "dawai", "namaz", "yoga")) {
+                extractAlarmLabel(n)
+            } else "Xyro Alarm"
+            return XyroIntent.SetAlarm(hour24, minute, label) to 0.93f
+        }
+
+        // 15. Phone Call
+        val callIntent = parseCallIntent(raw, n, tokens)
+        if (callIntent != null) return callIntent to 0.94f
+
+        // 16. SMS / Message
+        val msgIntent = parseMessageIntent(raw, n)
+        if (msgIntent != null) return msgIntent to 0.90f
+
+        // 17. Habits
+        if (containsAnyWord(tokens, "habit", "habits", "aadat")) {
+            return parseHabitIntent(raw, n) to 0.92f
+        }
+
+        // 18. Tasks / Todos
+        if (containsAnyWord(tokens, "task", "tasks", "todo", "todos", "kaam") &&
+            !containsAny(n, "ek kaam karo", "kya kaam")
+        ) {
+            return parseTaskIntent(raw, n) to 0.91f
+        }
+
+        // 19. Calendar / Reminders / Meetings
+        if (containsAnyWord(tokens, "calendar", "event", "events", "meeting", "schedule", "appointment", "reminder", "yaad")) {
+            return parseCalendarIntent(raw, n) to 0.91f
+        }
+
+        // 20. Maps & Navigation
+        if (containsAny(n, "navigate", "directions", "route", "rasta", "kahan hai", "map pe", "maps pe", "open map", "google maps", "nearest", "nearby", "nazdeek", "paas me")) {
+            val dest = cleanDestination(n)
+            val isNav = containsAny(n, "navigate", "directions", "route", "rasta")
+            return XyroIntent.MapAction(dest.ifEmpty { "current location" }, isNav) to 0.91f
+        }
+
+        // 21. Direct URL browsing
+        val urlMatch = urlRegex.find(raw)
+        if (urlMatch != null) {
+            var url = urlMatch.value
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                url = "https://$url"
+            }
+            return XyroIntent.WebBrowse(url) to 0.94f
+        }
+
+        // 22. Research / Search (YouTube, Wikipedia, Google)
+        if (containsAny(n, "youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search")) {
+            val q = cleanQuery(n, listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "chalao", "play", "search", "karo", "kardo", "dikhao", "lagao"))
+            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.YOUTUBE) to 0.91f
+        }
+        if (containsAny(n, "wikipedia", "wiki")) {
+            val q = cleanQuery(n, listOf("wikipedia", "wiki", "on", "pe", "par", "search", "about", "ke baare me", "batao", "karo", "kardo"))
+            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.WIKIPEDIA) to 0.91f
+        }
+        if (containsAny(n, "search", "research", "google", "browse", "khojo", "find", "kya hai", "who is", "what is", "how to", "kaise banaye", "ke baare me")) {
+            val q = cleanQuery(n, listOf("research", "search", "google", "browse", "khojo", "find", "for", "on", "about", "karo", "kardo", "batao", "dikhao", "pe", "par", "ke baare me", "kya hai"))
+            val src = if (containsAny(n, "research", "what is", "who is", "kya hai", "ke baare me")) ResearchSource.WIKIPEDIA else ResearchSource.GOOGLE
+            return XyroIntent.WebResearch(q.ifEmpty { raw }, src) to 0.86f
+        }
+
+        // 23. Open App (English + Hinglish "whatsapp kholo", "open instagram")
+        val openAppMatch = Regex("^(?:open|launch|start|chalu)\\s+(.+)$").find(n)
+            ?: Regex("^(.+?)\\s+(?:kholo|khol|open|launch|chalu)(?:\\s+karo|\\s+kardo)?$").find(n)
+        if (openAppMatch != null) {
+            val appName = openAppMatch.groupValues[1]
+                .replace(Regex("\\b(app|application|mera|meri|mere|ko|karo|kardo)\\b"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (appName.isNotEmpty()) {
+                return XyroIntent.OpenApp(appName) to 0.87f
+            }
+        }
+
+        return XyroIntent.Unknown(raw) to 0.25f
+    }
+
+    private fun resolveToggleState(n: String, tokens: Set<String>): ToggleState {
+        return when {
+            hasOffSignal(n, tokens) -> ToggleState.OFF
+            hasOnSignal(n, tokens) -> ToggleState.ON
+            else -> ToggleState.TOGGLE
+        }
+    }
+
+    private fun hasOnSignal(n: String, tokens: Set<String>): Boolean {
+        return containsAnyWord(tokens, "on", "chalu", "enable", "start", "jala", "jalao", "jalo", "khol", "kholo", "open", "lagao", "laga") ||
+            n.contains("turn on") || n.contains("switch on")
+    }
+
+    private fun hasOffSignal(n: String, tokens: Set<String>): Boolean {
+        return containsAnyWord(tokens, "off", "band", "disable", "stop", "bujha", "bujhao", "close", "hata", "hatao", "shutdown") ||
+            n.contains("turn off") || n.contains("switch off")
+    }
+
+    private fun parseAdjustAction(n: String, tokens: Set<String>): Pair<AdjustAction, Int?> {
+        val pctMatch = percentRegex.find(n)
+        if (pctMatch != null) {
+            val p = pctMatch.groupValues[1].toIntOrNull()
+            if (p != null && p in 0..100) {
+                return AdjustAction.SET_PERCENT to p
+            }
+        }
+        return when {
+            containsAnyWord(tokens, "unmute") -> AdjustAction.UNMUTE to null
+            containsAnyWord(tokens, "mute", "silent", "chup", "band") -> AdjustAction.MUTE to null
+            containsAnyWord(tokens, "max", "full", "highest", "zyada") && containsAnyWord(tokens, "full", "max", "highest", "100") -> AdjustAction.MAX to 100
+            containsAnyWord(tokens, "min", "lowest", "zero") -> AdjustAction.MIN to 0
+            containsAnyWord(tokens, "up", "increase", "badhao", "badha", "zyada", "high", "raise", "upar", "louder", "brighter", "tez") -> AdjustAction.UP to null
+            containsAnyWord(tokens, "down", "decrease", "kam", "ghatao", "low", "lower", "dim", "niche", "quieter", "slow") -> AdjustAction.DOWN to null
+            else -> AdjustAction.UP to null
+        }
+    }
+
+    private fun detectSettingTarget(n: String, tokens: Set<String>): SettingTarget? {
+        return when {
+            containsAnyWord(tokens, "wifi", "wireless") -> SettingTarget.WIFI
+            containsAnyWord(tokens, "bluetooth", "bt") -> SettingTarget.BLUETOOTH
+            containsAny(n, "mobile data", "cellular", "data roaming", "sim data") || ("data" in tokens && (hasOnSignal(n, tokens) || hasOffSignal(n, tokens))) -> SettingTarget.MOBILE_DATA
+            containsAnyWord(tokens, "hotspot", "tethering") -> SettingTarget.HOTSPOT
+            containsAny(n, "airplane", "flight mode", "aeroplane") -> SettingTarget.AIRPLANE_MODE
+            containsAnyWord(tokens, "location", "gps") -> SettingTarget.LOCATION
+            containsAny(n, "battery saver", "power saver", "battery setting") -> SettingTarget.BATTERY
+            containsAny(n, "dark mode", "night mode", "display setting", "display settings", "screen timeout", "wallpaper") -> SettingTarget.DISPLAY
+            containsAny(n, "sound setting", "sound settings", "vibration setting", "ringtone") -> SettingTarget.SOUND
+            containsAnyWord(tokens, "storage", "memory space") -> SettingTarget.STORAGE
+            containsAny(n, "app settings", "manage apps", "all apps") -> SettingTarget.APPS
+            containsAny(n, "notification setting", "notification settings") -> SettingTarget.NOTIFICATIONS
+            containsAnyWord(tokens, "accessibility") -> SettingTarget.ACCESSIBILITY
+            containsAnyWord(tokens, "security", "privacy", "fingerprint", "biometric") -> SettingTarget.SECURITY
+            containsAny(n, "date and time", "time setting") -> SettingTarget.DATE_TIME
+            containsAnyWord(tokens, "language", "bhasha") -> SettingTarget.LANGUAGE
+            containsAnyWord(tokens, "cast", "mirror") -> SettingTarget.CAST
+            containsAnyWord(tokens, "nfc") -> SettingTarget.NFC
+            containsAnyWord(tokens, "vpn") -> SettingTarget.VPN
+            containsAny(n, "developer option", "developer settings", "usb debugging") -> SettingTarget.DEVELOPER
+            containsAnyWord(tokens, "settings", "setting") -> SettingTarget.GENERAL
+            else -> null
+        }
+    }
+
+    private fun parseTime(n: String): Pair<Int, Int> {
+        val m = timeRegex.find(n) ?: return 7 to 0
+        var hour = m.groupValues[1].toIntOrNull() ?: 7
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        val ampm = m.groupValues[3].lowercase(Locale.ROOT).replace(".", "")
+
+        when {
+            ampm == "pm" && hour < 12 -> hour += 12
+            ampm == "am" && hour == 12 -> hour = 0
+            containsAny(n, "shaam", "evening", "raat", "night", "dopahar", "afternoon") && hour in 1..11 -> {
+                if (!(containsAny(n, "raat") && hour == 12)) hour += 12
+            }
+            containsAny(n, "subah", "morning") && hour == 12 -> hour = 0
+        }
+        return hour.coerceIn(0, 23) to minute.coerceIn(0, 59)
+    }
+
+    private fun extractAlarmLabel(n: String): String {
+        return when {
+            "gym" in n || "workout" in n -> "Gym"
+            "study" in n -> "Study"
+            "office" in n -> "Office"
+            "medicine" in n || "dawai" in n -> "Medicine"
+            "yoga" in n -> "Yoga"
+            "namaz" in n -> "Prayer"
+            else -> "Xyro Alarm"
+        }
+    }
+
+    private fun parseCallIntent(raw: String, n: String, tokens: Set<String>): XyroIntent.CallContact? {
+        val hasCallWord = containsAnyWord(tokens, "call", "dial", "phone", "ring") || n.contains("phone lagao") || n.contains("call lagao")
+        if (!hasCallWord || n.contains("phone settings") || n.contains("call history")) return null
+
+        // Hinglish: "mummy ko call karo" / "rahul ko phone lagao"
+        val hiMatch = Regex("^(.+?)\\s+(?:ko|pe|par)\\s+(?:call|phone|dial|ring)(?:\\s+(?:karo|kardo|lagao|laga|milao|mila))?$").find(n)
+        if (hiMatch != null) {
+            val target = hiMatch.groupValues[1].trim()
+            if (target.isNotEmpty()) return XyroIntent.CallContact(target)
+        }
+
+        // English: "call mom" / "dial 9876543210"
+        val enMatch = Regex("^(?:make a\\s+)?(?:call|dial|ring|phone)\\s+(?:to\\s+)?(.+)$").find(n)
+        if (enMatch != null) {
+            val target = enMatch.groupValues[1]
+                .replace(Regex("\\s+(karo|kardo|lagao|please|ko|pe|par)$"), "")
+                .trim()
+            if (target.isNotEmpty()) return XyroIntent.CallContact(target)
+        }
+
+        // Phone number anywhere in raw command
+        val numMatch = Regex("(\\+?\\d[\\d\\s-]{5,14}\\d)").find(raw)
+        if (numMatch != null) {
+            return XyroIntent.CallContact(numMatch.value.replace(Regex("[\\s-]"), ""))
+        }
+
+        return null
+    }
+
+    private fun parseMessageIntent(raw: String, n: String): XyroIntent.SendMessage? {
+        if (!containsAny(n, "message", "sms", "text ")) return null
+        val hiMatch = Regex("^(.+?)\\s+ko\\s+(?:message|sms|text)\\s+(?:bhejo|send|karo|kardo)(?:\\s+(.+))?$").find(n)
+        if (hiMatch != null) {
+            val recipient = hiMatch.groupValues[1].trim()
+            val body = hiMatch.groupValues[2].trim()
+            if (recipient.isNotEmpty()) return XyroIntent.SendMessage(recipient, body)
+        }
+        val enMatch = Regex("^(?:send\\s+)?(?:message|sms|text)\\s+(?:to\\s+)?([a-zA-Z0-9 +]+?)(?:\\s+(?:saying|that|msg|:)\\s+(.+))?$").find(raw)
+        if (enMatch != null) {
+            val recipient = enMatch.groupValues[1].trim()
+            val body = enMatch.groupValues[2].trim()
+            if (recipient.isNotEmpty()) return XyroIntent.SendMessage(recipient, body)
+        }
+        return null
+    }
+
+    private fun parseHabitIntent(raw: String, n: String): XyroIntent {
+        if (containsAny(n, "show", "list", "dikhao", "batao", "my habits", "meri habit")) {
+            return XyroIntent.HabitList
+        }
+        if (containsAny(n, "complete", "done", "finish", "ho gaya", "ho gayi", "tick", "check", "mark")) {
+            val q = cleanQuery(n, listOf("habit", "habits", "aadat", "complete", "done", "finish", "mark", "as", "ho gaya", "ho gayi", "karo", "kardo", "tick", "check", "ki", "ka", "ko"))
+            return XyroIntent.HabitComplete(q)
+        }
+        val title = cleanQuery(n, listOf("add", "new", "create", "start", "habit", "habits", "aadat", "jodo", "jod", "banao", "bana", "karo", "kardo", "ki", "ka", "daily", "roz", "track", "my", "a", "to"))
+            .ifEmpty { raw }
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+        return XyroIntent.HabitAdd(title)
+    }
+
+    private fun parseTaskIntent(raw: String, n: String): XyroIntent {
+        if (containsAny(n, "show", "list", "dikhao", "batao", "my tasks", "mere task", "pending")) {
+            return XyroIntent.TaskList
+        }
+        if (containsAny(n, "complete", "done", "finish", "ho gaya", "ho gayi", "tick", "mark")) {
+            val q = cleanQuery(n, listOf("task", "tasks", "todo", "kaam", "complete", "done", "finish", "mark", "as", "ho gaya", "ho gayi", "karo", "kardo"))
+            return XyroIntent.TaskComplete(q)
+        }
+        val due = when {
+            containsAny(n, "kal", "tomorrow") -> "Tomorrow"
+            containsAny(n, "aaj", "today") -> "Today"
+            else -> "Today"
+        }
+        val priority = when {
+            containsAny(n, "urgent", "important", "high", "zaroori", "jaruri") -> "High"
+            else -> "Normal"
+        }
+        val title = cleanQuery(n, listOf("add", "new", "create", "task", "tasks", "todo", "todos", "kaam", "jodo", "jod", "banao", "bana", "karo", "kardo", "ki", "ka", "to", "a", "my", "for", "tomorrow", "today", "kal", "aaj", "urgent", "high", "important", "zaroori", "jaruri", "priority"))
+            .ifEmpty { raw }
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+        return XyroIntent.TaskAdd(title, due, priority)
+    }
+
+    private fun parseCalendarIntent(raw: String, n: String): XyroIntent {
+        if (containsAny(n, "show", "list", "dikhao", "batao", "what is on", "today schedule", "aaj ka schedule", "kya hai")) {
+            return XyroIntent.CalendarList
+        }
+        val timeLabel = buildString {
+            when {
+                containsAny(n, "kal", "tomorrow") -> append("Tomorrow")
+                else -> append("Today")
+            }
+            val tm = timeRegex.find(n)
+            if (tm != null) {
+                val (h, min) = parseTime(n)
+                append(" ")
+                append(String.format(Locale.ROOT, "%02d:%02d", h, min))
+            }
+        }
+        val title = cleanQuery(n, listOf("add", "create", "schedule", "calendar", "event", "reminder", "remind", "me", "to", "at", "on", "for", "pe", "par", "ko", "ka", "ki", "baje", "subah", "shaam", "raat", "kal", "aaj", "today", "tomorrow", "jodo", "jod", "lagao", "laga", "banao", "yaad", "dilana", "dila", "karo", "kardo", "am", "pm"))
+            .replace(Regex("\\b\\d{1,2}(:\\d{2})?\\b"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifEmpty { "Scheduled Event" }
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+        return XyroIntent.CalendarAdd(title, timeLabel)
+    }
+
+    private fun cleanDestination(n: String): String {
+        return cleanQuery(
+            n,
+            listOf(
+                "navigate", "directions", "route", "rasta", "kahan hai", "where is",
+                "map pe", "maps pe", "open map", "google maps", "map", "maps",
+                "ka", "ki", "ke", "ko", "to", "for", "show", "dikhao", "batao",
+                "find", "search", "me", "pe", "par", "mujhe", "karo", "kardo"
+            )
+        )
+    }
+
+    private fun cleanQuery(n: String, removePhrases: List<String>): String {
+        var result = " $n "
+        for (phrase in removePhrases.sortedByDescending { it.length }) {
+            result = result.replace(Regex("\\b${Regex.escape(phrase)}\\b", RegexOption.IGNORE_CASE), " ")
+        }
+        return result.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun containsAny(text: String, vararg terms: String): Boolean {
+        return terms.any { text.contains(it) }
+    }
+
+    private fun containsAnyWord(tokens: Set<String>, vararg words: String): Boolean {
+        return words.any { it in tokens }
+    }
+}
