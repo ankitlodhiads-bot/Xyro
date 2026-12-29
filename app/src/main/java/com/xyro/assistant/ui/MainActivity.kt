@@ -3,22 +3,28 @@ package com.xyro.assistant.ui
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -30,6 +36,7 @@ import com.xyro.assistant.accessibility.XyroAccessibilityService
 import com.xyro.assistant.core.DeviceController
 import com.xyro.assistant.core.HandsFreeState
 import com.xyro.assistant.core.XyroCommandExecutor
+import com.xyro.assistant.core.XyroCrashGuard
 import com.xyro.assistant.core.XyroPrefs
 import com.xyro.assistant.core.XyroVoiceManager
 import com.xyro.assistant.core.XyroWakeWordService
@@ -39,6 +46,8 @@ import com.xyro.assistant.model.ConfirmPayload
 import com.xyro.assistant.model.ExecutionResult
 import com.xyro.assistant.model.ParsedCommand
 import com.xyro.assistant.model.SettingTarget
+import com.xyro.assistant.model.XyroIntent
+import com.xyro.assistant.nlu.WakeWordMatcher
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,9 +55,15 @@ import java.util.Locale
 data class XyroAvatarOption(
     val id: String,
     val label: String,
-    val drawableRes: Int,
-    val stageBgRes: Int
+    val drawableRes: Int
 )
+
+private enum class GlowState {
+    IDLE,
+    LISTENING,
+    SPEAKING,
+    MUTED
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,18 +74,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var executor: XyroCommandExecutor
     private lateinit var voice: XyroVoiceManager
 
-    private var pulseAnimator: ObjectAnimator? = null
-    private var idleBreathAnimator: ObjectAnimator? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var glowAnimator: ObjectAnimator? = null
     private var isVoiceListening = false
-    private var isFullscreenMode = false
+    private var isAssistantSpeaking = false
     private val timeFmt = SimpleDateFormat("hh:mm a", Locale.ROOT)
 
+    // Exactly the 5 user-uploaded avatar models
     private val avatars = listOf(
-        XyroAvatarOption("bot", "Astra Bot", R.drawable.avatar_bot, R.drawable.bg_stage_bot),
-        XyroAvatarOption("core", "Xyro Core", R.drawable.avatar_core, R.drawable.bg_stage_core),
-        XyroAvatarOption("fox", "Vayu Fox", R.drawable.avatar_fox, R.drawable.bg_stage_fox),
-        XyroAvatarOption("lotus", "Chakra Lotus", R.drawable.avatar_lotus, R.drawable.bg_stage_lotus),
-        XyroAvatarOption("astro", "Nova Astro", R.drawable.avatar_astro, R.drawable.bg_stage_astro)
+        XyroAvatarOption("aria", "Aria", R.drawable.model_aria),
+        XyroAvatarOption("maya", "Maya", R.drawable.model_maya),
+        XyroAvatarOption("hana", "Hana", R.drawable.model_hana),
+        XyroAvatarOption("cyber", "Cyber", R.drawable.model_cyber),
+        XyroAvatarOption("nova", "Nova", R.drawable.model_nova)
     )
 
     private val permLauncher = registerForActivityResult(
@@ -79,33 +95,46 @@ class MainActivity : AppCompatActivity() {
         renderPermissions()
     }
 
+    // Rock-solid system speech dialog fallback if inline SpeechRecognizer errors out on OEM ROMs
+    private val fallbackSpeechLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                handleCommand(spoken)
+            }
+        }
+        mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 450L)
+        refreshVisualState()
+    }
+
     private val wakeListener = object : XyroWakeWordService.WakeEventListener {
         override fun onStateChanged(state: HandsFreeState, statusText: String) {
-            runOnUiThread { updateHandsFreeUi(state, statusText) }
+            mainHandler.post { updateHandsFreeUi(state, statusText) }
         }
 
         override fun onPartial(text: String) {
-            runOnUiThread { binding.tvVoiceStatus.text = "Heard: \"$text\"" }
+            mainHandler.post { binding.tvVoiceStatus.text = "Listening..." }
         }
 
         override fun onRms(rmsDb: Float) {
-            runOnUiThread {
+            mainHandler.post {
                 if (XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND) {
-                    val scale = (1.0f + (rmsDb.coerceIn(0f, 10f) / 28f)).coerceIn(1.0f, 1.32f)
-                    binding.orbHalo.scaleX = scale
-                    binding.orbHalo.scaleY = scale
+                    val scale = (1.0f + (rmsDb.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.32f)
+                    binding.ambientGlow.scaleX = scale
+                    binding.ambientGlow.scaleY = scale
                 }
             }
         }
 
         override fun onCommandExecuted(parsed: ParsedCommand, result: ExecutionResult) {
-            runOnUiThread {
-                binding.tvReplyBadge.text = if (result.success) "${result.category} ✓" else result.category
-                binding.tvReplyBadge.setTextColor(
-                    ContextCompat.getColor(this@MainActivity, if (result.success) R.color.xyro_cyan else R.color.xyro_amber)
-                )
-                binding.tvDetectedLang.text = parsed.detectedLanguage.name
-                binding.tvLatestReply.text = result.replyText
+            mainHandler.post {
+                updateDrawerReply(parsed, result)
+                routeTabIfNeeded(result.openTabHint)
                 renderHistory()
                 renderPlanner()
                 renderControls()
@@ -122,56 +151,64 @@ class MainActivity : AppCompatActivity() {
         db = XyroDatabaseHelper(this)
         device = DeviceController(this)
         executor = XyroCommandExecutor(device, db)
+
+        // Ensure valid avatar ID if upgrading from v1.1
+        if (avatars.none { it.id == prefs.selectedAvatar }) {
+            prefs.selectedAvatar = avatars.first().id
+        }
+
         voice = XyroVoiceManager(
             context = this,
             onListeningChanged = { listening ->
-                runOnUiThread {
-                    isVoiceListening = listening
-                    updateOrbVisual(listening)
-                    if (!listening) {
-                        XyroWakeWordService.resumeAfterManual(this)
-                    }
+                isVoiceListening = listening
+                refreshVisualState()
+                if (!listening) {
+                    mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
                 }
             },
-            onPartialResult = { partial ->
-                runOnUiThread { binding.tvVoiceStatus.text = "\"$partial\"" }
+            onPartialResult = {
+                binding.tvVoiceStatus.text = "Sun raha hai..."
             },
             onFinalResult = { text ->
-                runOnUiThread {
-                    binding.tvVoiceStatus.text = "Heard: \"$text\""
-                    handleCommand(text)
-                }
+                handleCommand(text)
             },
-            onError = { err ->
-                runOnUiThread {
-                    binding.tvVoiceStatus.text = err
-                    XyroWakeWordService.resumeAfterManual(this)
+            onError = { msg, shouldFallback ->
+                binding.tvVoiceStatus.text = msg
+                if (shouldFallback && !prefs.assistantMuted) {
+                    launchSystemVoicePopup()
+                } else {
+                    mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
+                    refreshVisualState()
                 }
             },
             onRmsChanged = { rms ->
                 if (isVoiceListening) {
-                    val scale = (1.0f + (rms.coerceIn(0f, 10f) / 30f)).coerceIn(1.0f, 1.32f)
-                    binding.orbHalo.scaleX = scale
-                    binding.orbHalo.scaleY = scale
+                    val scale = (1.0f + (rms.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.32f)
+                    binding.ambientGlow.scaleX = scale
+                    binding.ambientGlow.scaleY = scale
                 }
+            },
+            onSpeakStateChanged = { speaking ->
+                isAssistantSpeaking = speaking
+                refreshVisualState()
             }
         )
         voice.recognitionLocale = prefs.recognitionLocale
 
-        setupHeaderAndNav()
+        setupTopAndDrawer()
         setupAvatars()
-        setupHandsFreeControls()
+        setupMuteAndHandsFree()
         setupVoiceAndInput()
         setupQuickChips()
         setupPlannerButtons()
-        startIdleBreathing()
         renderAll()
-        handleConfirmCallIntent(intent)
+        refreshVisualState()
+        handleIncomingIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleConfirmCallIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -179,8 +216,9 @@ class MainActivity : AppCompatActivity() {
         XyroWakeWordService.listener = wakeListener
         updateHandsFreeUi(
             XyroWakeWordService.currentState,
-            if (XyroWakeWordService.isRunning) "Listening for \"${prefs.wakePhrase}\"" else "Say \"${prefs.wakePhrase}\" or \"Suno Xyro\" • Tap to edit"
+            if (prefs.assistantMuted) "Muted" else "Listening for \"${prefs.wakePhrase}\""
         )
+        refreshVisualState()
         renderPermissions()
         renderControls()
     }
@@ -194,39 +232,53 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        pulseAnimator?.cancel()
-        idleBreathAnimator?.cancel()
+        glowAnimator?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         voice.release()
     }
 
-    private fun handleConfirmCallIntent(intent: Intent?) {
-        val name = intent?.getStringExtra(XyroWakeWordService.EXTRA_CONFIRM_CALL_NAME) ?: return
+    private fun handleIncomingIntent(intent: Intent?) {
+        intent ?: return
+        intent.getStringExtra(XyroWakeWordService.EXTRA_OPEN_TAB)?.let { tab ->
+            intent.removeExtra(XyroWakeWordService.EXTRA_OPEN_TAB)
+            routeTabIfNeeded(tab)
+        }
+        val name = intent.getStringExtra(XyroWakeWordService.EXTRA_CONFIRM_CALL_NAME) ?: return
         val number = intent.getStringExtra(XyroWakeWordService.EXTRA_CONFIRM_CALL_NUMBER) ?: return
         intent.removeExtra(XyroWakeWordService.EXTRA_CONFIRM_CALL_NAME)
         intent.removeExtra(XyroWakeWordService.EXTRA_CONFIRM_CALL_NUMBER)
         showCallConfirmDialog(name, number)
     }
 
-    private fun setupHeaderAndNav() {
+    private fun routeTabIfNeeded(hint: String?) {
+        when (hint) {
+            "PLANNER" -> {
+                binding.commandsDrawer.visibility = View.GONE
+                switchTab(1)
+            }
+            "CONTROLS" -> {
+                binding.commandsDrawer.visibility = View.GONE
+                switchTab(2)
+            }
+            "SETUP" -> {
+                binding.commandsDrawer.visibility = View.GONE
+                switchTab(3)
+            }
+        }
+    }
+
+    private fun setupTopAndDrawer() {
         binding.btnLangToggle.text = if (prefs.recognitionLocale == "hi-IN") "HI / EN" else "EN-IN"
         binding.btnLangToggle.setOnClickListener {
             val next = if (prefs.recognitionLocale == "hi-IN") "en-IN" else "hi-IN"
             prefs.recognitionLocale = next
             voice.recognitionLocale = next
             binding.btnLangToggle.text = if (next == "hi-IN") "HI / EN" else "EN-IN"
-            val label = if (next == "hi-IN") "Hindi + Hinglish + English" else "English (India)"
-            Toast.makeText(this, "Mic locale: $label", Toast.LENGTH_SHORT).show()
-        }
-
-        binding.btnFullscreenToggle.setOnClickListener {
-            isFullscreenMode = !isFullscreenMode
-            val vis = if (isFullscreenMode) View.GONE else View.VISIBLE
-            binding.floatingBottomDock.visibility = vis
-            binding.bottomNavBar.visibility = vis
-            binding.btnFullscreenToggle.text = if (isFullscreenMode) "⤡" else "⤢"
-            if (isFullscreenMode) {
-                binding.commandsDrawer.visibility = View.GONE
-            }
+            Toast.makeText(
+                this,
+                if (next == "hi-IN") "Hindi + Hinglish + English" else "English (India)",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         binding.btnToggleDrawer.setOnClickListener {
@@ -246,8 +298,6 @@ class MainActivity : AppCompatActivity() {
     private fun setupAvatars() {
         val selected = avatars.firstOrNull { it.id == prefs.selectedAvatar } ?: avatars.first()
         binding.btnVoiceOrb.setImageResource(selected.drawableRes)
-        binding.tvAvatarName.text = selected.label
-        binding.rootStage.setBackgroundResource(selected.stageBgRes)
 
         binding.avatarPickerRow.removeAllViews()
         for (option in avatars) {
@@ -255,126 +305,155 @@ class MainActivity : AppCompatActivity() {
             val holder = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(2), dp(4), dp(2))
+                setPadding(dp(6), dp(2), dp(6), dp(2))
                 setOnClickListener {
                     prefs.selectedAvatar = option.id
                     setupAvatars()
                 }
 
-                addView(ImageView(context).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-                    setBackgroundResource(if (isSelected) R.drawable.bg_avatar_selected else R.drawable.bg_avatar_idle)
-                    setPadding(dp(2), dp(2), dp(2), dp(2))
-                    scaleType = ImageView.ScaleType.FIT_CENTER
+                addView(CircularAvatarView(context).apply {
+                    val size = if (isSelected) dp(52) else dp(44)
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                    alpha = if (isSelected) 1.0f else 0.62f
                     setImageResource(option.drawableRes)
                 })
                 addView(TextView(context).apply {
-                    text = option.label.substringAfter(" ")
-                    textSize = 9f
+                    text = option.label
+                    textSize = 10f
                     setTextColor(
                         ContextCompat.getColor(
                             context,
                             if (isSelected) R.color.xyro_cyan else R.color.xyro_text_muted
                         )
                     )
-                    setPadding(0, dp(2), 0, 0)
+                    setPadding(0, dp(3), 0, 0)
                 })
             }
             binding.avatarPickerRow.addView(holder)
         }
     }
 
-    private fun setupHandsFreeControls() {
+    private fun setupMuteAndHandsFree() {
+        binding.btnMuteToggle.setOnClickListener {
+            val nextMuted = !prefs.assistantMuted
+            applyAssistantMute(nextMuted)
+        }
+
         binding.btnHandsFreeToggle.setOnClickListener {
             if (XyroWakeWordService.isRunning) {
                 XyroWakeWordService.stop(this)
-                updateHandsFreeUi(HandsFreeState.STOPPED, "Say \"${prefs.wakePhrase}\" or \"Suno Xyro\" • Tap to edit")
+                updateHandsFreeUi(HandsFreeState.STOPPED, "Off")
             } else {
-                val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
-                if (!micOk) {
+                if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     val req = mutableListOf(Manifest.permission.RECORD_AUDIO)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         req.add(Manifest.permission.POST_NOTIFICATIONS)
                     }
                     permLauncher.launch(req.toTypedArray())
-                    Toast.makeText(this, "Grant Microphone permission to enable Hands-Free Mode", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Allow Microphone permission first", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 XyroWakeWordService.start(this)
-                updateHandsFreeUi(HandsFreeState.SLEEPING_WAKE, "Listening for \"${prefs.wakePhrase}\"")
+                Toast.makeText(this, "Hands-free ON • Say \"Hey Xyro\"", Toast.LENGTH_SHORT).show()
             }
-        }
-
-        binding.tvHandsFreeSub.setOnClickListener {
-            promptWakePhrase()
         }
     }
 
-    private fun promptWakePhrase() {
-        val input = EditText(this).apply {
-            setText(prefs.wakePhrase)
-            hint = "e.g. Hey Xyro, Suno Xyro"
-            inputType = InputType.TYPE_CLASS_TEXT
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+    private fun applyAssistantMute(muted: Boolean) {
+        prefs.assistantMuted = muted
+        if (muted) {
+            voice.stopSpeaking()
+            voice.stopListening()
         }
-        AlertDialog.Builder(this)
-            .setTitle("Custom Wake Phrase")
-            .setMessage("Xyro also recognizes Hinglish & Hindi variants like \"Suno Xyro\" and \"ज़ायरो\".")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val next = input.text.toString().trim()
-                if (next.isNotEmpty()) {
-                    prefs.wakePhrase = next
-                    updateHandsFreeUi(
-                        XyroWakeWordService.currentState,
-                        if (XyroWakeWordService.isRunning) "Listening for \"$next\"" else "Say \"$next\" or \"Suno Xyro\" • Tap to edit"
-                    )
-                    renderPermissions()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        XyroWakeWordService.setMuted(this, muted)
+        refreshVisualState()
     }
 
     private fun updateHandsFreeUi(state: HandsFreeState, statusText: String) {
         when (state) {
             HandsFreeState.SLEEPING_WAKE -> {
-                binding.tvHandsFreeTitle.text = "Hands-Free: Listening"
-                binding.tvHandsFreeTitle.setTextColor(ContextCompat.getColor(this, R.color.xyro_emerald))
-                binding.tvHandsFreeSub.text = statusText
                 binding.btnHandsFreeToggle.text = "Wake: ON"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_emerald))
-                updateOrbVisual(false)
             }
             HandsFreeState.AWAKE_COMMAND -> {
-                binding.tvHandsFreeTitle.text = "Hands-Free: AWAKE ✓"
-                binding.tvHandsFreeTitle.setTextColor(ContextCompat.getColor(this, R.color.xyro_cyan))
-                binding.tvHandsFreeSub.text = statusText
-                binding.tvVoiceStatus.text = "Awake — speak your command!"
                 binding.btnHandsFreeToggle.text = "AWAKE"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_cyan))
-                updateOrbVisual(true)
             }
             HandsFreeState.SPEAKING -> {
-                binding.tvHandsFreeTitle.text = "Hands-Free: Speaking..."
-                binding.tvHandsFreeTitle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
-                binding.tvHandsFreeSub.text = "Mic muted while replying"
-                binding.btnHandsFreeToggle.text = "Wake: ON"
+                binding.btnHandsFreeToggle.text = "Speaking"
+                binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
+            }
+            HandsFreeState.MUTED -> {
+                binding.btnHandsFreeToggle.text = "Wake: Muted"
+                binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_rose))
             }
             HandsFreeState.PAUSED -> {
-                binding.tvHandsFreeTitle.text = "Hands-Free: Paused"
-                binding.tvHandsFreeTitle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
-                binding.tvHandsFreeSub.text = statusText
                 binding.btnHandsFreeToggle.text = "Paused"
+                binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
             }
             HandsFreeState.STOPPED -> {
-                binding.tvHandsFreeTitle.text = "Hands-Free Wake Word: OFF"
-                binding.tvHandsFreeTitle.setTextColor(ContextCompat.getColor(this, R.color.xyro_text_muted))
-                binding.tvHandsFreeSub.text = "Say \"${prefs.wakePhrase}\" or \"Suno Xyro\" • Tap to edit"
                 binding.btnHandsFreeToggle.text = "Wake: OFF"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_cyan))
-                if (!isVoiceListening) updateOrbVisual(false)
             }
+        }
+        refreshVisualState()
+    }
+
+    private fun refreshVisualState() {
+        val muted = prefs.assistantMuted || XyroWakeWordService.currentState == HandsFreeState.MUTED
+        val speaking = isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING
+        val listening = isVoiceListening || XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND
+
+        val glowState = when {
+            muted -> GlowState.MUTED
+            speaking -> GlowState.SPEAKING
+            listening -> GlowState.LISTENING
+            else -> GlowState.IDLE
+        }
+
+        // Mute button look
+        binding.btnMuteToggle.text = if (muted) "🔇  Muted — Tap to Unmute" else "🔊  Mute Xyro"
+        binding.btnMuteToggle.setTextColor(
+            ContextCompat.getColor(this, if (muted) R.color.xyro_rose else R.color.xyro_text_primary)
+        )
+
+        // Status pill text + dot color
+        val (statusLabel, dotHex, glowRes, rimRes) = when (glowState) {
+            GlowState.LISTENING -> Quad("Sun raha hai...", "#22D3EE", R.drawable.glow_listening, R.drawable.rim_listening)
+            GlowState.SPEAKING -> Quad("Bol raha hai...", "#F59E0B", R.drawable.glow_speaking, R.drawable.rim_speaking)
+            GlowState.MUTED -> Quad("Muted", "#F43F5E", R.drawable.glow_muted, R.drawable.rim_muted)
+            GlowState.IDLE -> {
+                val lbl = if (XyroWakeWordService.isRunning) "Ready • Hey Xyro" else "Tap to speak"
+                Quad(lbl, "#38BDF8", R.drawable.glow_idle, R.drawable.rim_idle)
+            }
+        }
+
+        binding.tvVoiceStatus.text = statusLabel
+        binding.statusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(dotHex))
+        }
+        binding.ambientGlow.setBackgroundResource(glowRes)
+        binding.modelRim.setBackgroundResource(rimRes)
+
+        glowAnimator?.cancel()
+        if (glowState == GlowState.LISTENING || glowState == GlowState.SPEAKING) {
+            val maxScale = if (glowState == GlowState.LISTENING) 1.18f else 1.13f
+            glowAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                binding.ambientGlow,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, maxScale),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, maxScale),
+                PropertyValuesHolder.ofFloat(View.ALPHA, 0.72f, 1.0f)
+            ).apply {
+                duration = if (glowState == GlowState.LISTENING) 650L else 950L
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.REVERSE
+                start()
+            }
+        } else {
+            binding.ambientGlow.scaleX = 1.0f
+            binding.ambientGlow.scaleY = 1.0f
+            binding.ambientGlow.alpha = if (glowState == GlowState.MUTED) 0.55f else 0.75f
         }
     }
 
@@ -401,15 +480,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupVoiceAndInput() {
         binding.btnVoiceOrb.setOnClickListener {
+            // Barge-in: if Xyro is speaking, stop talking immediately and listen!
+            if (isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING) {
+                voice.stopSpeaking()
+                XyroWakeWordService.interruptSpeech(this)
+                isAssistantSpeaking = false
+                refreshVisualState()
+            }
             if (isVoiceListening) {
                 voice.stopListening()
                 return@setOnClickListener
             }
             if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
                 permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                Toast.makeText(this, "Allow Microphone permission to speak to Xyro", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Allow Microphone permission to speak", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            // If user taps while muted, allow unmute command or tap Unmute directly
             XyroWakeWordService.pauseTemporarily(this)
             voice.startListening()
         }
@@ -423,6 +510,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun launchSystemVoicePopup() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.recognitionLocale)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Xyro (Hindi / English / Hinglish)")
+            }
+            fallbackSpeechLauncher.launch(intent)
+        } catch (t: Throwable) {
+            XyroCrashGuard.record(this, "POPUP_MIC", t)
+            Toast.makeText(this, "Voice service unavailable. Use ≡ drawer to type.", Toast.LENGTH_SHORT).show()
+            mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
+        }
+    }
+
     private fun submitTypedCommand() {
         val text = binding.etCommand.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
@@ -431,25 +533,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleCommand(input: String) {
+        // Respect Mute mode: ignore every command except Unmute!
+        if (prefs.assistantMuted && !WakeWordMatcher.isUnmuteCommand(input)) {
+            binding.tvVoiceStatus.text = "Muted — say 'unmute Xyro'"
+            return
+        }
+
         val (parsed, result) = executor.execute(input)
-        binding.tvReplyBadge.text = if (result.success) "${result.category} ✓" else result.category
-        binding.tvReplyBadge.setTextColor(
-            ContextCompat.getColor(this, if (result.success) R.color.xyro_cyan else R.color.xyro_amber)
-        )
-        binding.tvDetectedLang.text = parsed.detectedLanguage.name
-        binding.tvLatestReply.text = result.replyText
-        binding.tvVoiceStatus.text = "Tap avatar & speak anytime"
+        updateDrawerReply(parsed, result)
+
+        if (parsed.intent is XyroIntent.MuteAssistant) {
+            applyAssistantMute(true)
+            if (prefs.speakReplies) voice.speak(result.spokenText, parsed.detectedLanguage)
+            return
+        }
+        if (parsed.intent is XyroIntent.UnmuteAssistant) {
+            applyAssistantMute(false)
+            if (prefs.speakReplies) voice.speak(result.spokenText, parsed.detectedLanguage)
+            return
+        }
 
         if (prefs.speakReplies) {
             voice.speak(result.spokenText, parsed.detectedLanguage)
         }
+
+        // Open exact window/tab when user asks for a task/habit/calendar/device control
+        routeTabIfNeeded(result.openTabHint)
 
         if (result.requiresConfirmation && result.confirmPayload is ConfirmPayload.Call) {
             showCallConfirmDialog(result.confirmPayload.displayName, result.confirmPayload.phoneNumber)
         } else if (result.actionHint == "ACCESSIBILITY") {
             AlertDialog.Builder(this)
                 .setTitle("Enable Accessibility")
-                .setMessage("Turn on 'Xyro Phone Automation' so Xyro can scroll, tap buttons, close apps, and go back/home by voice.")
+                .setMessage("Turn on 'Xyro Phone Automation' so Xyro can scroll, tap, close apps, and go back/home by voice.")
                 .setPositiveButton("Open Settings") { _, _ ->
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 }
@@ -460,6 +576,14 @@ class MainActivity : AppCompatActivity() {
         renderHistory()
         renderPlanner()
         renderControls()
+    }
+
+    private fun updateDrawerReply(parsed: ParsedCommand, result: ExecutionResult) {
+        binding.tvReplyBadge.text = if (result.success) "${result.category} ✓ (${parsed.detectedLanguage.name})" else result.category
+        binding.tvReplyBadge.setTextColor(
+            ContextCompat.getColor(this, if (result.success) R.color.xyro_cyan else R.color.xyro_amber)
+        )
+        binding.tvLatestReply.text = result.replyText
     }
 
     private fun showCallConfirmDialog(displayName: String, phoneNumber: String) {
@@ -478,10 +602,11 @@ class MainActivity : AppCompatActivity() {
             "Wi-Fi kholo",
             "volume 70%",
             "niche scroll karo",
+            "mute xyro",
+            "unmute xyro",
             "Mummy ko call karo",
             "Taj Mahal ka rasta",
             "battery kitni hai",
-            "Python kya hai",
             "add habit Walk 30 min"
         )
         binding.chipRow.removeAllViews()
@@ -523,6 +648,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun promptWakePhrase() {
+        val input = EditText(this).apply {
+            setText(prefs.wakePhrase)
+            hint = "e.g. Hey Xyro, Suno Xyro"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Custom Wake Phrase")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val next = input.text.toString().trim()
+                if (next.isNotEmpty()) {
+                    prefs.wakePhrase = next
+                    renderPermissions()
+                    refreshVisualState()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun promptText(title: String, hint: String, onSave: (String) -> Unit) {
         val input = EditText(this).apply {
             this.hint = hint
@@ -538,45 +685,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    private fun startIdleBreathing() {
-        idleBreathAnimator?.cancel()
-        idleBreathAnimator = ObjectAnimator.ofPropertyValuesHolder(
-            binding.orbHaloOuter,
-            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.94f, 1.07f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.94f, 1.07f),
-            PropertyValuesHolder.ofFloat(View.ALPHA, 0.50f, 0.92f)
-        ).apply {
-            duration = 2600L
-            repeatCount = ObjectAnimator.INFINITE
-            repeatMode = ObjectAnimator.REVERSE
-            start()
-        }
-    }
-
-    private fun updateOrbVisual(listening: Boolean) {
-        pulseAnimator?.cancel()
-        if (listening) {
-            if (isVoiceListening) {
-                binding.tvVoiceStatus.text = "Listening (Hindi / English / Hinglish)..."
-            }
-            pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
-                binding.orbHalo,
-                PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.24f),
-                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.24f),
-                PropertyValuesHolder.ofFloat(View.ALPHA, 0.92f, 0.35f)
-            ).apply {
-                duration = 700L
-                repeatCount = ObjectAnimator.INFINITE
-                repeatMode = ObjectAnimator.REVERSE
-                start()
-            }
-        } else {
-            binding.orbHalo.scaleX = 1.0f
-            binding.orbHalo.scaleY = 1.0f
-            binding.orbHalo.alpha = 1.0f
-        }
     }
 
     private fun renderAll() {
@@ -622,7 +730,7 @@ class MainActivity : AppCompatActivity() {
         binding.habitsContainer.removeAllViews()
         val habits = db.getHabits()
         if (habits.isEmpty()) {
-            binding.habitsContainer.addView(makeEmptyText("No habits yet — say \"add habit read 20 min\"."))
+            binding.habitsContainer.addView(makeEmptyText("No habits yet."))
         } else {
             for (h in habits) {
                 binding.habitsContainer.addView(
@@ -630,14 +738,8 @@ class MainActivity : AppCompatActivity() {
                         title = "${if (h.completedToday) "☑" else "☐"} ${h.title}",
                         subtitle = "${h.streak}-day streak • Tap to toggle",
                         accentColor = if (h.completedToday) R.color.xyro_emerald else R.color.xyro_text_primary,
-                        onClick = {
-                            db.toggleHabitDone(h.id)
-                            renderPlanner()
-                        },
-                        onDelete = {
-                            db.deleteHabit(h.id)
-                            renderPlanner()
-                        }
+                        onClick = { db.toggleHabitDone(h.id); renderPlanner() },
+                        onDelete = { db.deleteHabit(h.id); renderPlanner() }
                     )
                 )
             }
@@ -646,7 +748,7 @@ class MainActivity : AppCompatActivity() {
         binding.tasksContainer.removeAllViews()
         val tasks = db.getTasks()
         if (tasks.isEmpty()) {
-            binding.tasksContainer.addView(makeEmptyText("No tasks yet — say \"add task buy milk\"."))
+            binding.tasksContainer.addView(makeEmptyText("No tasks yet."))
         } else {
             for (t in tasks) {
                 binding.tasksContainer.addView(
@@ -654,14 +756,8 @@ class MainActivity : AppCompatActivity() {
                         title = "${if (t.completed) "☑" else "☐"} ${t.title}",
                         subtitle = "${t.dueLabel} • Priority: ${t.priority}",
                         accentColor = if (t.completed) R.color.xyro_text_muted else R.color.xyro_text_primary,
-                        onClick = {
-                            db.toggleTaskDone(t.id)
-                            renderPlanner()
-                        },
-                        onDelete = {
-                            db.deleteTask(t.id)
-                            renderPlanner()
-                        }
+                        onClick = { db.toggleTaskDone(t.id); renderPlanner() },
+                        onDelete = { db.deleteTask(t.id); renderPlanner() }
                     )
                 )
             }
@@ -670,7 +766,7 @@ class MainActivity : AppCompatActivity() {
         binding.eventsContainer.removeAllViews()
         val events = db.getEvents()
         if (events.isEmpty()) {
-            binding.eventsContainer.addView(makeEmptyText("No events yet — say \"kal subah 9 baje meeting jodo\"."))
+            binding.eventsContainer.addView(makeEmptyText("No events yet."))
         } else {
             for (e in events) {
                 binding.eventsContainer.addView(
@@ -679,10 +775,7 @@ class MainActivity : AppCompatActivity() {
                         subtitle = e.timeLabel,
                         accentColor = R.color.xyro_amber,
                         onClick = {},
-                        onDelete = {
-                            db.deleteEvent(e.id)
-                            renderPlanner()
-                        }
+                        onDelete = { db.deleteEvent(e.id); renderPlanner() }
                     )
                 )
             }
@@ -691,28 +784,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderControls() {
         binding.controlsContainer.removeAllViews()
+        val torchText = if (device.isTorchOn()) "Flashlight / Torch: ON (Tap OFF)" else "Flashlight / Torch: OFF (Tap ON)"
+        binding.controlsContainer.addView(makeActionRow("🔦 $torchText", "Voice: \"light chalu kar do\"") { handleCommand("torch toggle") })
+        binding.controlsContainer.addView(makeActionRow("🔊 Volume Up", "Voice: \"awaaz badhao\"") { handleCommand("volume up") })
+        binding.controlsContainer.addView(makeActionRow("🔉 Volume Down", "Voice: \"volume kam karo\"") { handleCommand("volume down") })
+        binding.controlsContainer.addView(makeActionRow("🔇 Mute Media", "Voice: \"phone mute karo\"") { handleCommand("mute") })
+        binding.controlsContainer.addView(makeActionRow("☀️ Brightness 80%", "Voice: \"brightness 80%\"") { handleCommand("brightness 80%") })
+        binding.controlsContainer.addView(makeActionRow("🌙 Do Not Disturb", "Voice: \"dnd chalu karo\"") { handleCommand("dnd toggle") })
 
-        val torchText = if (device.isTorchOn()) "Flashlight / Torch: ON (Tap to turn OFF)" else "Flashlight / Torch: OFF (Tap to turn ON)"
-        binding.controlsContainer.addView(makeActionRow("🔦 $torchText", "Voice: \"light chalu kar do\"") {
-            handleCommand("torch toggle")
-        })
-        binding.controlsContainer.addView(makeActionRow("🔊 Volume Up", "Voice: \"awaaz badhao\"") {
-            handleCommand("volume up")
-        })
-        binding.controlsContainer.addView(makeActionRow("🔉 Volume Down", "Voice: \"volume kam karo\"") {
-            handleCommand("volume down")
-        })
-        binding.controlsContainer.addView(makeActionRow("🔇 Mute Media", "Voice: \"mute karo\"") {
-            handleCommand("mute")
-        })
-        binding.controlsContainer.addView(makeActionRow("☀️ Brightness 80%", "Voice: \"brightness 80%\"") {
-            handleCommand("brightness 80%")
-        })
-        binding.controlsContainer.addView(makeActionRow("🌙 Do Not Disturb", "Voice: \"dnd chalu karo\"") {
-            handleCommand("dnd toggle")
-        })
-
-        val settingTargets = listOf(
+        val targets = listOf(
             SettingTarget.WIFI to "📶 Wi-Fi Panel",
             SettingTarget.BLUETOOTH to "ᛒ Bluetooth Settings",
             SettingTarget.MOBILE_DATA to "📡 Mobile Data / Internet",
@@ -726,17 +806,13 @@ class MainActivity : AppCompatActivity() {
             SettingTarget.ACCESSIBILITY to "🦾 Accessibility Service",
             SettingTarget.GENERAL to "⚙️ All System Settings"
         )
-
-        for ((target, label) in settingTargets) {
-            binding.controlsContainer.addView(makeActionRow(label, "Open ${target.displayEn}") {
-                device.openSetting(target)
-            })
+        for ((target, label) in targets) {
+            binding.controlsContainer.addView(makeActionRow(label, "Open ${target.displayEn}") { device.openSetting(target) })
         }
     }
 
     private fun renderPermissions() {
         binding.permissionsContainer.removeAllViews()
-
         val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
         val contactsOk = hasPerm(Manifest.permission.READ_CONTACTS)
         val callOk = hasPerm(Manifest.permission.CALL_PHONE)
@@ -744,6 +820,7 @@ class MainActivity : AppCompatActivity() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val dndOk = nm.isNotificationPolicyAccessGranted
         val accOk = XyroAccessibilityService.isEnabled()
+        val overlayOk = Settings.canDrawOverlays(this)
 
         val permsToAsk = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -757,8 +834,15 @@ class MainActivity : AppCompatActivity() {
             permsToAsk.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
 
-        binding.permissionsContainer.addView(makePermRow("Microphone (Voice Input)", micOk) {
+        binding.permissionsContainer.addView(makePermRow("Microphone (Voice & Wake Word)", micOk) {
             permLauncher.launch(permsToAsk.toTypedArray())
+        })
+        binding.permissionsContainer.addView(makePermRow("Floating Status Bubble (Show over other apps)", overlayOk) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            runCatching { startActivity(intent) }
         })
         binding.permissionsContainer.addView(makePermRow("Contacts (Voice Name Lookup)", contactsOk) {
             permLauncher.launch(permsToAsk.toTypedArray())
@@ -776,17 +860,16 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
 
-        // Voice & Wake Word Settings
         binding.permissionsContainer.addView(makeActionRow(
             "🎙️ Wake Phrase: \"${prefs.wakePhrase}\"",
-            "Tap to customize wake word"
+            "Tap to customize (supports 'zero'/'ziro'/'ज़ायरो' variants)"
         ) { promptWakePhrase() })
 
         binding.permissionsContainer.addView(makeActionRow(
-            "🎯 Strict Wake Matching: ${if (prefs.strictWakeWord) "ON" else "OFF (Recommended)"}",
-            if (prefs.strictWakeWord) "Exact phrase only" else "Allows phonetic variants like 'ziro'/'zero'"
+            "💬 Floating Bubble: ${if (prefs.overlayBubbleEnabled) "ON" else "OFF"}",
+            "Shows live 'Sun raha hai / Bol raha hai / Muted' pill over other apps"
         ) {
-            prefs.strictWakeWord = !prefs.strictWakeWord
+            prefs.overlayBubbleEnabled = !prefs.overlayBubbleEnabled
             renderPermissions()
         })
 
@@ -799,29 +882,40 @@ class MainActivity : AppCompatActivity() {
         })
 
         binding.permissionsContainer.addView(makeActionRow(
+            "🎤 Test Popup Mic (Safe Fallback)",
+            "Opens Android's native speech popup if inline mic has OEM issues"
+        ) { launchSystemVoicePopup() })
+
+        binding.permissionsContainer.addView(makeActionRow(
             "⬇️ Offline Speech Recognition Packs",
             "Download Hindi/English offline packs in Android Settings"
         ) {
             runCatching { startActivity(Intent("android.settings.VOICE_INPUT_SETTINGS")) }
                 .onFailure { device.openSetting(SettingTarget.GENERAL) }
         })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "🩺 Last Voice Diagnostic",
+            prefs.lastErrorLog
+        ) {
+            prefs.lastErrorLog = "Cleared"
+            renderPermissions()
+        })
     }
 
     private fun renderGuide() {
         binding.guideContainer.removeAllViews()
         val items = listOf(
+            "Mute / Unmute" to "\"mute xyro\" · \"xyro mute\" · \"unmute xyro\" · \"xyro suno\"",
             "Hands-Free Wake" to "\"Hey Xyro light chalu kar do\" · \"Suno Xyro\" · \"सुनो ज़ायरो\"",
             "Torch / Light" to "\"light chalu kar do\" · \"टॉर्च बंद करो\" · \"flashlight on\"",
             "Volume & Brightness" to "\"awaaz badhao\" · \"volume 50%\" · \"brightness kam karo\"",
-            "Settings" to "\"Wi-Fi kholo\" · \"bluetooth settings\" · \"dnd chalu karo\"",
             "Apps & Scroll" to "\"YouTube kholo\" · \"niche scroll karo\" · \"tap Send\" · \"home jao\"",
-            "Calls & SMS" to "\"Mummy ko call karo\" · \"Rahul ko message bhejo hello\"",
-            "Habits / Tasks / Cal" to "\"add habit Yoga\" · \"task jodo buy milk\" · \"kal 9 baje meeting\"",
-            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"Python kya hai\" · \"YouTube pe lofi chalao\"",
-            "Alarms & Timers" to "\"subah 6 baje alarm lagao\" · \"5 minute ka timer\""
+            "Calls & Planner" to "\"Mummy ko call karo\" · \"add habit Yoga\" · \"kal 9 baje meeting\"",
+            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"Python kya hai\" · \"YouTube pe lofi chalao\""
         )
         for ((cat, examples) in items) {
-            val card = makeCardLayout().apply {
+            binding.guideContainer.addView(makeCardLayout().apply {
                 addView(TextView(context).apply {
                     text = cat
                     setTextColor(ContextCompat.getColor(context, R.color.xyro_cyan))
@@ -834,8 +928,7 @@ class MainActivity : AppCompatActivity() {
                     textSize = 12f
                     setPadding(0, dp(3), 0, 0)
                 })
-            }
-            binding.guideContainer.addView(card)
+            })
         }
     }
 
@@ -843,16 +936,14 @@ class MainActivity : AppCompatActivity() {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun makeCardLayout(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        }
+    private fun makeCardLayout(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.bg_card)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
     }
 
     private fun makeCardRow(
@@ -861,59 +952,22 @@ class MainActivity : AppCompatActivity() {
         accentColor: Int,
         onClick: () -> Unit,
         onDelete: () -> Unit
-    ): View {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(14), dp(12), dp(10), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-            setOnClickListener { onClick() }
-
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                addView(TextView(context).apply {
-                    text = title
-                    setTextColor(ContextCompat.getColor(context, accentColor))
-                    textSize = 14f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                addView(TextView(context).apply {
-                    text = subtitle
-                    setTextColor(ContextCompat.getColor(context, R.color.xyro_text_muted))
-                    textSize = 11f
-                    setPadding(0, dp(2), 0, 0)
-                })
-            }
-            addView(col)
-
-            addView(TextView(context).apply {
-                text = "✕"
-                setTextColor(ContextCompat.getColor(context, R.color.xyro_text_muted))
-                textSize = 15f
-                setPadding(dp(10), dp(4), dp(6), dp(4))
-                setOnClickListener { onDelete() }
-            })
-        }
-    }
-
-    private fun makeActionRow(title: String, subtitle: String, onClick: () -> Unit): View {
-        return LinearLayout(this).apply {
+    ): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundResource(R.drawable.bg_card)
+        setPadding(dp(14), dp(12), dp(10), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        setOnClickListener { onClick() }
+        addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             addView(TextView(context).apply {
                 text = title
-                setTextColor(ContextCompat.getColor(context, R.color.xyro_text_primary))
+                setTextColor(ContextCompat.getColor(context, accentColor))
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
             })
@@ -923,55 +977,81 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11f
                 setPadding(0, dp(2), 0, 0)
             })
-        }
-    }
-
-    private fun makePermRow(title: String, enabled: Boolean, onEnable: () -> Unit): View {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(dp(14), dp(12), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-
-            addView(TextView(context).apply {
-                text = title
-                setTextColor(ContextCompat.getColor(context, R.color.xyro_text_primary))
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            if (enabled) {
-                addView(TextView(context).apply {
-                    text = "ON ✓"
-                    setTextColor(ContextCompat.getColor(context, R.color.xyro_emerald))
-                    textSize = 12f
-                    setTypeface(null, Typeface.BOLD)
-                })
-            } else {
-                addView(Button(context).apply {
-                    text = "Enable"
-                    isAllCaps = false
-                    textSize = 12f
-                    setBackgroundColor(ContextCompat.getColor(context, R.color.xyro_cyan))
-                    setTextColor(ContextCompat.getColor(context, R.color.xyro_bg))
-                    setOnClickListener { onEnable() }
-                })
-            }
-        }
-    }
-
-    private fun makeEmptyText(text: String): TextView {
-        return TextView(this).apply {
-            this.text = text
+        })
+        addView(TextView(context).apply {
+            text = "✕"
             setTextColor(ContextCompat.getColor(context, R.color.xyro_text_muted))
-            textSize = 12f
-            setPadding(0, dp(4), 0, dp(8))
+            textSize = 15f
+            setPadding(dp(10), dp(4), dp(6), dp(4))
+            setOnClickListener { onDelete() }
+        })
+    }
+
+    private fun makeActionRow(title: String, subtitle: String, onClick: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundResource(R.drawable.bg_card)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        setOnClickListener { onClick() }
+        addView(TextView(context).apply {
+            text = title
+            setTextColor(ContextCompat.getColor(context, R.color.xyro_text_primary))
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+        })
+        addView(TextView(context).apply {
+            text = subtitle
+            setTextColor(ContextCompat.getColor(context, R.color.xyro_text_muted))
+            textSize = 11f
+            setPadding(0, dp(2), 0, 0)
+        })
+    }
+
+    private fun makePermRow(title: String, enabled: Boolean, onEnable: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundResource(R.drawable.bg_card)
+        setPadding(dp(14), dp(12), dp(12), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+        addView(TextView(context).apply {
+            text = title
+            setTextColor(ContextCompat.getColor(context, R.color.xyro_text_primary))
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (enabled) {
+            addView(TextView(context).apply {
+                text = "ON ✓"
+                setTextColor(ContextCompat.getColor(context, R.color.xyro_emerald))
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+            })
+        } else {
+            addView(Button(context).apply {
+                text = "Enable"
+                isAllCaps = false
+                textSize = 12f
+                setBackgroundColor(ContextCompat.getColor(context, R.color.xyro_cyan))
+                setTextColor(ContextCompat.getColor(context, R.color.xyro_bg))
+                setOnClickListener { onEnable() }
+            })
         }
+    }
+
+    private fun makeEmptyText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(ContextCompat.getColor(context, R.color.xyro_text_muted))
+        textSize = 12f
+        setPadding(0, dp(4), 0, dp(8))
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

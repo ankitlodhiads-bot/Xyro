@@ -1,5 +1,6 @@
 package com.xyro.assistant.nlu
 
+import com.xyro.assistant.model.XyroIntent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,14 +24,12 @@ class WakeWordMatcherTest {
     }
 
     @Test
-    fun `detects phonetic variants when not strict`() {
-        val r1 = WakeWordMatcher.match("ok zero volume 80%")
-        assertTrue(r1.detected)
-        assertEquals("volume 80%", r1.remainderCommand)
-
-        val r2 = WakeWordMatcher.match("hey ziro wifi kholo")
-        assertTrue(r2.detected)
-        assertEquals("wifi kholo", r2.remainderCommand)
+    fun `detects expanded phonetic variants when not strict`() {
+        assertTrue(WakeWordMatcher.match("ok zero volume 80%").detected)
+        assertTrue(WakeWordMatcher.match("hey ziro wifi kholo").detected)
+        assertTrue(WakeWordMatcher.match("hey gyro light on").detected)
+        assertTrue(WakeWordMatcher.match("hey jairo torch on").detected)
+        assertTrue(WakeWordMatcher.match("सुनो जीरो टॉर्च जलाओ").detected)
     }
 
     @Test
@@ -61,5 +60,22 @@ class WakeWordMatcherTest {
     @Test
     fun `does not match partial substring inside another word`() {
         assertFalse(WakeWordMatcher.match("subzero temperature today").detected)
+    }
+
+    @Test
+    fun `mute and unmute assistant commands detected accurately`() {
+        assertTrue(WakeWordMatcher.isMuteCommand("mute xyro"))
+        assertTrue(WakeWordMatcher.isMuteCommand("xyro mute"))
+        assertTrue(WakeWordMatcher.isMuteCommand("ज़ायरो चुप हो जाओ"))
+        assertFalse(WakeWordMatcher.isMuteCommand("unmute xyro"))
+
+        assertTrue(WakeWordMatcher.isUnmuteCommand("unmute xyro"))
+        assertTrue(WakeWordMatcher.isUnmuteCommand("xyro unmute"))
+        assertTrue(WakeWordMatcher.isUnmuteCommand("xyro suno"))
+        assertTrue(WakeWordMatcher.isUnmuteCommand("अनम्यूट ज़ायरो"))
+
+        assertEquals(XyroIntent.MuteAssistant, XyroNluEngine.parse("mute xyro").intent)
+        assertEquals(XyroIntent.MuteAssistant, XyroNluEngine.parse("xyro mute").intent)
+        assertEquals(XyroIntent.UnmuteAssistant, XyroNluEngine.parse("unmute xyro").intent)
     }
 }

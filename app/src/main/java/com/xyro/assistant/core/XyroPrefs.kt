@@ -25,9 +25,21 @@ class XyroPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HANDS_FREE, false)
         set(value) = prefs.edit().putBoolean(KEY_HANDS_FREE, value).apply()
 
+    var assistantMuted: Boolean
+        get() = prefs.getBoolean(KEY_ASSISTANT_MUTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_ASSISTANT_MUTED, value).apply()
+
     var selectedAvatar: String
-        get() = prefs.getString(KEY_AVATAR, "bot") ?: "bot"
+        get() = prefs.getString(KEY_AVATAR, "aria") ?: "aria"
         set(value) = prefs.edit().putString(KEY_AVATAR, value).apply()
+
+    var overlayBubbleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OVERLAY_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_OVERLAY_ENABLED, value).apply()
+
+    var lastErrorLog: String
+        get() = prefs.getString(KEY_LAST_ERROR, "No errors recorded") ?: "No errors recorded"
+        set(value) = prefs.edit().putString(KEY_LAST_ERROR, value).apply()
 
     companion object {
         private const val KEY_WAKE_PHRASE = "wake_phrase"
@@ -35,6 +47,9 @@ class XyroPrefs(context: Context) {
         private const val KEY_STRICT_WAKE = "strict_wake_word"
         private const val KEY_SPEAK_REPLIES = "speak_replies"
         private const val KEY_HANDS_FREE = "hands_free_enabled"
+        private const val KEY_ASSISTANT_MUTED = "assistant_muted"
         private const val KEY_AVATAR = "selected_avatar"
+        private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+        private const val KEY_LAST_ERROR = "last_error_log"
     }
 }

@@ -6,6 +6,8 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -18,25 +20,33 @@ import com.xyro.assistant.model.LanguageMode
 import java.util.Locale
 
 /**
- * Manages bilingual speech recognition (hi-IN / en-IN) and Hindi/English Text-to-Speech
- * with utterance completion callbacks so hands-free mode never hears its own voice.
+ * Crash-hardened bilingual speech recognition (hi-IN / en-IN) & Hindi/English TTS.
+ *
+ * Key stability fixes:
+ * - Always runs SpeechRecognizer creation, start, stop, and destroy on the Main Looper.
+ * - NEVER destroys SpeechRecognizer synchronously inside onResults()/onError() (prevents
+ *   native binder crashes on Android 12-15 OEM ROMs).
+ * - Reports unavailable/busy recognizer cleanly so MainActivity can fall back to the
+ *   system speech dialog instead of crashing.
  */
 class XyroVoiceManager(
     context: Context,
     private val onListeningChanged: (Boolean) -> Unit,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (String, Boolean) -> Unit,
     private val onRmsChanged: (Float) -> Unit,
     private val onSpeakStateChanged: ((Boolean) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var isListening = false
+    private var isSpeaking = false
+    private var released = false
 
-    // Default to hi-IN because Android's hi-IN model transcribes Hindi, English, and Hinglish well
     var recognitionLocale: String = "hi-IN"
 
     init {
@@ -44,136 +54,206 @@ class XyroVoiceManager(
     }
 
     private fun initTts() {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-                tts?.language = Locale("en", "IN")
-                tts?.setSpeechRate(1.0f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        onSpeakStateChanged?.invoke(true)
-                    }
+        try {
+            tts = TextToSpeech(appContext) { status ->
+                if (released) return@TextToSpeech
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    runCatching {
+                        tts?.language = Locale("en", "IN")
+                        tts?.setSpeechRate(1.0f)
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                isSpeaking = true
+                                mainHandler.post { if (!released) onSpeakStateChanged?.invoke(true) }
+                            }
 
-                    override fun onDone(utteranceId: String?) {
-                        onSpeakStateChanged?.invoke(false)
-                    }
+                            override fun onDone(utteranceId: String?) {
+                                isSpeaking = false
+                                mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
+                            }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        onSpeakStateChanged?.invoke(false)
-                    }
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                isSpeaking = false
+                                mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
+                            }
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        onSpeakStateChanged?.invoke(false)
-                    }
-                })
+                            override fun onError(utteranceId: String?, errorCode: Int) {
+                                isSpeaking = false
+                                mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
+                            }
+                        })
+                    }.onFailure { XyroCrashGuard.record(appContext, "TTS_INIT", it) }
+                }
             }
+        } catch (t: Throwable) {
+            XyroCrashGuard.record(appContext, "TTS_CREATE", t)
+        }
+    }
+
+    fun isCurrentlySpeaking(): Boolean = isSpeaking
+
+    fun stopSpeaking() {
+        try {
+            tts?.stop()
+        } catch (_: Throwable) {
+        }
+        if (isSpeaking) {
+            isSpeaking = false
+            mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
         }
     }
 
     fun startListening(): Boolean {
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onError("Speech recognition service unavailable on this device. You can type commands below.")
-            return false
-        }
-        stopListening()
+        if (released) return false
+        mainHandler.post { startListeningOnMain() }
+        return true
+    }
 
-        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-            setRecognitionListener(object : RecognitionListener {
+    private fun startListeningOnMain() {
+        if (released) return
+        stopSpeaking() // Barge-in: stop speaking immediately when user starts speaking
+
+        val available = try {
+            SpeechRecognizer.isRecognitionAvailable(appContext)
+        } catch (t: Throwable) {
+            XyroCrashGuard.record(appContext, "SR_AVAIL", t)
+            false
+        }
+        if (!available) {
+            onError("Inline speech unavailable — opening Android voice popup.", true)
+            return
+        }
+
+        destroyRecognizerSafe()
+
+        try {
+            val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
+            sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     isListening = true
-                    onListeningChanged(true)
+                    mainHandler.post { if (!released) onListeningChanged(true) }
                 }
 
                 override fun onBeginningOfSpeech() {}
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    onRmsChanged(rmsdB)
+                    mainHandler.post { if (!released && isListening) onRmsChanged(rmsdB) }
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
                     isListening = false
-                    onListeningChanged(false)
+                    mainHandler.post { if (!released) onListeningChanged(false) }
                 }
 
                 override fun onError(error: Int) {
                     isListening = false
-                    onListeningChanged(false)
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Samajh nahi aaya — please speak again."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Network issue for cloud speech. Offline voice pack or typing works anytime."
-                        else -> "Voice error ($error). Try again or type command."
+                    mainHandler.post {
+                        if (released) return@post
+                        destroyRecognizerSafe()
+                        onListeningChanged(false)
+                        val shouldFallback = error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                            error == SpeechRecognizer.ERROR_SERVER
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_AUDIO -> "Audio error — try again."
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Samajh nahi aaya — dobara boliye."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Kuch sunai nahi diya."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission chahiye."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Internet slow — offline Hindi/English voice pack download karein."
+                            else -> "Voice error ($error) — using popup mic."
+                        }
+                        if (shouldFallback) {
+                            XyroCrashGuard.recordMessage(appContext, "SR_ERR", "code=$error (fallback dialog)")
+                        }
+                        onError(msg, shouldFallback)
                     }
-                    onError(msg)
                 }
 
                 override fun onResults(results: Bundle?) {
                     isListening = false
-                    onListeningChanged(false)
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val best = matches?.firstOrNull()?.trim().orEmpty()
-                    if (best.isNotEmpty()) {
-                        onFinalResult(best)
-                    } else {
-                        onError("Could not hear a command. Try again.")
+                    val best = try {
+                        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    } catch (t: Throwable) {
+                        XyroCrashGuard.record(appContext, "SR_RESULTS", t)
+                        ""
+                    }
+                    mainHandler.post {
+                        if (released) return@post
+                        destroyRecognizerSafe()
+                        onListeningChanged(false)
+                        if (best.isNotEmpty()) {
+                            onFinalResult(best)
+                        } else {
+                            onError("Dobara boliye.", false)
+                        }
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
+                    val partial = runCatching {
+                        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    }.getOrDefault("")
                     if (partial.isNotEmpty()) {
-                        onPartialResult(partial)
+                        mainHandler.post { if (!released) onPartialResult(partial) }
                     }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-        }
+            recognizer = sr
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLocale)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLocale)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
-        }
-
-        return try {
-            recognizer?.startListening(intent)
-            true
-        } catch (_: Exception) {
-            onError("Unable to start microphone.")
-            false
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLocale)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            sr.startListening(intent)
+        } catch (t: Throwable) {
+            XyroCrashGuard.record(appContext, "SR_START", t)
+            destroyRecognizerSafe()
+            onListeningChanged(false)
+            onError("Mic start error — opening voice popup.", true)
         }
     }
 
     fun stopListening() {
-        try {
-            recognizer?.stopListening()
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {
+        mainHandler.post {
+            destroyRecognizerSafe()
+            if (isListening) {
+                isListening = false
+                if (!released) onListeningChanged(false)
+            }
         }
+    }
+
+    private fun destroyRecognizerSafe() {
+        val sr = recognizer ?: return
         recognizer = null
-        if (isListening) {
-            isListening = false
-            onListeningChanged(false)
+        try {
+            sr.cancel()
+        } catch (_: Throwable) {
+        }
+        try {
+            sr.destroy()
+        } catch (_: Throwable) {
         }
     }
 
     fun speak(text: String, language: LanguageMode) {
-        if (!ttsReady || text.isBlank()) {
-            onSpeakStateChanged?.invoke(false)
+        if (released || !ttsReady || text.isBlank()) {
+            mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
             return
         }
         val locale = when (language) {
@@ -182,14 +262,12 @@ class XyroVoiceManager(
         }
         try {
             val availability = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
-            if (availability >= TextToSpeech.LANG_AVAILABLE) {
-                tts?.language = locale
-            } else {
-                tts?.language = Locale("en", "IN")
-            }
+            tts?.language = if (availability >= TextToSpeech.LANG_AVAILABLE) locale else Locale("en", "IN")
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "xyro_${System.currentTimeMillis()}")
-        } catch (_: Exception) {
-            onSpeakStateChanged?.invoke(false)
+        } catch (t: Throwable) {
+            XyroCrashGuard.record(appContext, "TTS_SPEAK", t)
+            isSpeaking = false
+            mainHandler.post { if (!released) onSpeakStateChanged?.invoke(false) }
         }
     }
 
@@ -197,28 +275,31 @@ class XyroVoiceManager(
         try {
             val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
             tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-            tone.release()
-        } catch (_: Exception) {
+            // Delay release so OEM AudioTrack never cuts off or crashes
+            mainHandler.postDelayed({ runCatching { tone.release() } }, 240L)
+        } catch (_: Throwable) {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
+                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
                 val v = appContext.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                v.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
+                v.vibrate(VibrationEffect.createOneShot(40L, VibrationEffect.DEFAULT_AMPLITUDE))
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
     fun release() {
-        stopListening()
+        released = true
+        mainHandler.removeCallbacksAndMessages(null)
+        destroyRecognizerSafe()
         try {
             tts?.stop()
             tts?.shutdown()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         tts = null
     }

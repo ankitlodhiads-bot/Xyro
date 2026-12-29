@@ -276,7 +276,8 @@ class XyroCommandExecutor(
                 ExecutionResult(
                     true,
                     if (hi) "Nayi habit '${intent.title}' add ho gayi hai!" else "Added habit '${intent.title}'.",
-                    category = "HABITS"
+                    category = "HABITS",
+                    openTabHint = "PLANNER"
                 )
             }
 
@@ -286,13 +287,15 @@ class XyroCommandExecutor(
                     ExecutionResult(
                         true,
                         if (hi) "Shabash! '${updated.title}' complete — streak ab ${updated.streak} din!" else "Nice! Completed '${updated.title}' — ${updated.streak}-day streak!",
-                        category = "HABITS"
+                        category = "HABITS",
+                        openTabHint = "PLANNER"
                     )
                 } else {
                     ExecutionResult(
                         false,
                         if (hi) "Is naam ki koi pending habit nahi mili." else "No pending habit matched '${intent.query}'.",
-                        category = "HABITS"
+                        category = "HABITS",
+                        openTabHint = "PLANNER"
                     )
                 }
             }
@@ -307,7 +310,7 @@ class XyroCommandExecutor(
                         "$mark ${h.title} (${h.streak}d streak)"
                     }
                 }
-                ExecutionResult(true, summary, category = "HABITS")
+                ExecutionResult(true, summary, category = "HABITS", openTabHint = "PLANNER")
             }
 
             is XyroIntent.TaskAdd -> {
@@ -315,7 +318,8 @@ class XyroCommandExecutor(
                 ExecutionResult(
                     true,
                     if (hi) "Task '${intent.title}' (${intent.dueLabel}) add kar diya hai." else "Task '${intent.title}' added for ${intent.dueLabel}.",
-                    category = "TASKS"
+                    category = "TASKS",
+                    openTabHint = "PLANNER"
                 )
             }
 
@@ -325,13 +329,15 @@ class XyroCommandExecutor(
                     ExecutionResult(
                         true,
                         if (hi) "Task '${updated.title}' done mark kar diya hai." else "Marked '${updated.title}' complete.",
-                        category = "TASKS"
+                        category = "TASKS",
+                        openTabHint = "PLANNER"
                     )
                 } else {
                     ExecutionResult(
                         false,
                         if (hi) "Koi pending task match nahi hua." else "No pending task matched '${intent.query}'.",
-                        category = "TASKS"
+                        category = "TASKS",
+                        openTabHint = "PLANNER"
                     )
                 }
             }
@@ -343,7 +349,7 @@ class XyroCommandExecutor(
                 } else {
                     pending.joinToString("\n") { "• ${it.title} [${it.dueLabel}]" }
                 }
-                ExecutionResult(true, summary, category = "TASKS")
+                ExecutionResult(true, summary, category = "TASKS", openTabHint = "PLANNER")
             }
 
             is XyroIntent.CalendarAdd -> {
@@ -351,7 +357,8 @@ class XyroCommandExecutor(
                 ExecutionResult(
                     true,
                     if (hi) "Calendar event '${intent.title}' (${intent.timeLabel}) save ho gaya hai." else "Saved '${intent.title}' to calendar for ${intent.timeLabel}.",
-                    category = "CALENDAR"
+                    category = "CALENDAR",
+                    openTabHint = "PLANNER"
                 )
             }
 
@@ -362,7 +369,7 @@ class XyroCommandExecutor(
                 } else {
                     events.joinToString("\n") { "📅 ${it.title} — ${it.timeLabel}" }
                 }
-                ExecutionResult(true, summary, category = "CALENDAR")
+                ExecutionResult(true, summary, category = "CALENDAR", openTabHint = "PLANNER")
             }
 
             is XyroIntent.MapAction -> {
@@ -418,9 +425,24 @@ class XyroCommandExecutor(
                 ExecutionResult(
                     true,
                     if (hi) "Battery $pct% hai aur phone $status." else "Battery is at $pct% ($status).",
-                    category = "DEVICE"
+                    category = "DEVICE",
+                    openTabHint = "CONTROLS"
                 )
             }
+
+            XyroIntent.MuteAssistant -> ExecutionResult(
+                true,
+                if (hi) "Thik hai, main mute ho raha hoon. Jab unmute bologe tabhi sununga." else "Muted. I'll ignore commands until you say 'unmute Xyro'.",
+                category = "MUTE",
+                actionHint = "MUTE_ASSISTANT"
+            )
+
+            XyroIntent.UnmuteAssistant -> ExecutionResult(
+                true,
+                if (hi) "Wapas aa gaya! Boliye kya madad karoon?" else "I'm listening again! How can I help?",
+                category = "UNMUTE",
+                actionHint = "UNMUTE_ASSISTANT"
+            )
 
             XyroIntent.Greeting -> ExecutionResult(
                 true,

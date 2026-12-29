@@ -105,6 +105,8 @@ sealed class XyroIntent {
 
     data object ShowTimeDate : XyroIntent()
     data object ShowBattery : XyroIntent()
+    data object MuteAssistant : XyroIntent()
+    data object UnmuteAssistant : XyroIntent()
     data object Greeting : XyroIntent()
     data object Help : XyroIntent()
     data class Unknown(val rawText: String) : XyroIntent()
@@ -124,6 +126,7 @@ data class ExecutionResult(
     val spokenText: String = replyText,
     val category: String = "SYSTEM",
     val actionHint: String? = null,
+    val openTabHint: String? = null,
     val requiresConfirmation: Boolean = false,
     val confirmPayload: ConfirmPayload? = null
 )

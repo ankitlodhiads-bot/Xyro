@@ -270,6 +270,14 @@ object XyroNluEngine {
     }
 
     private fun matchIntent(raw: String, n: String, tokens: Set<String>): Pair<XyroIntent, Float> {
+        // 0. Assistant Mute / Unmute (check raw BEFORE wake-word stripping and media volume mute!)
+        if (WakeWordMatcher.isUnmuteCommand(raw)) {
+            return XyroIntent.UnmuteAssistant to 0.99f
+        }
+        if (WakeWordMatcher.isMuteCommand(raw)) {
+            return XyroIntent.MuteAssistant to 0.99f
+        }
+
         // 1. Greeting
         if (n in setOf("hi", "hello", "hey", "namaste", "namaskar", "good morning", "good evening", "good afternoon", "good night", "kaise ho", "kya haal hai")) {
             return XyroIntent.Greeting to 0.96f
