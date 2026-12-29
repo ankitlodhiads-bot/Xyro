@@ -145,8 +145,10 @@ class XyroVoiceManager(
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
-                    isListening = false
-                    mainHandler.post { if (!released) onListeningChanged(false) }
+                    // CRITICAL FIX: Do NOT call onListeningChanged(false) here!
+                    // Android fires onEndOfSpeech BEFORE transcribing; resuming WakeWordService
+                    // here stole the microphone before onResults() could arrive!
+                    mainHandler.post { if (!released) onPartialResult("Samajh raha hoon...") }
                 }
 
                 override fun onError(error: Int) {
@@ -167,23 +169,22 @@ class XyroVoiceManager(
                                 "Internet slow — offline Hindi/English voice pack download karein."
                             else -> "Voice error ($error) — using popup mic."
                         }
-                        if (shouldFallback) {
-                            XyroCrashGuard.recordMessage(appContext, "SR_ERR", "code=$error (fallback dialog)")
-                        }
+                        XyroCrashGuard.recordMessage(appContext, "SR_ERR", "manual code=$error")
                         onError(msg, shouldFallback)
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
                     isListening = false
-                    val best = try {
-                        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
+                    val matches = try {
+                        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                     } catch (t: Throwable) {
                         XyroCrashGuard.record(appContext, "SR_RESULTS", t)
-                        ""
+                        emptyList()
+                    }
+                    val best = matches.firstOrNull()?.trim().orEmpty()
+                    if (matches.isNotEmpty()) {
+                        XyroPrefs(appContext).lastHeardDebug = "[tap] ${matches.take(3).joinToString(" | ")}"
                     }
                     mainHandler.post {
                         if (released) return@post
@@ -205,6 +206,7 @@ class XyroVoiceManager(
                             .orEmpty()
                     }.getOrDefault("")
                     if (partial.isNotEmpty()) {
+                        XyroPrefs(appContext).lastHeardDebug = "[tap-partial] $partial"
                         mainHandler.post { if (!released) onPartialResult(partial) }
                     }
                 }

@@ -78,4 +78,15 @@ class WakeWordMatcherTest {
         assertEquals(XyroIntent.MuteAssistant, XyroNluEngine.parse("xyro mute").intent)
         assertEquals(XyroIntent.UnmuteAssistant, XyroNluEngine.parse("unmute xyro").intent)
     }
+
+    @Test
+    fun `detects nukta stripped hindi and fuzzy greeting wake variants`() {
+        assertTrue(WakeWordMatcher.match("हे सायरो").detected)
+        assertTrue(WakeWordMatcher.match("है जीरो लाइट चालू कर दो").detected)
+        assertTrue(WakeWordMatcher.match("अरे ज़ायरो").detected)
+        assertTrue(WakeWordMatcher.match("ज़ायरो सुनो").detected)
+        assertTrue(WakeWordMatcher.match("hey xiro wifi kholo").detected)
+        assertTrue(WakeWordMatcher.match("ok syro").detected)
+        assertTrue(WakeWordMatcher.match("hey zyro").detected)
+    }
 }

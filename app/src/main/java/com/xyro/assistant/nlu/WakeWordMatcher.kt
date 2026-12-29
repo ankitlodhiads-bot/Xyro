@@ -10,63 +10,77 @@ data class WakeWordResult(
 
 /**
  * Pure Kotlin wake-word & assistant mute/unmute matcher for English, Hinglish, and Devanagari Hindi.
- * Handles broad Android SpeechRecognizer phonetic variants for "Xyro"
- * (e.g., "ziro", "zero", "gyro", "hero", "xylo", "cairo", "jairo", "zayro", "ज़ायारो", "जायरो", "जीरो").
+ *
+ * Handles:
+ * - Nukta normalization (ज़ <-> ज, फ़ <-> फ, क़ <-> क, etc.) so Google hi-IN transcripts always match.
+ * - Broad phonetic ASR variants for "Xyro" across en-IN and hi-IN.
+ * - Safe fuzzy matching (Levenshtein distance <= 1) after greeting words ("hey"/"hi"/"ok"/"suno").
  */
 object WakeWordMatcher {
+
+    private val greetingPrefixes = setOf(
+        "hey", "hi", "hii", "ok", "okay", "hello", "suno", "oye", "are", "arrey", "a", "he", "hay",
+        "हे", "है", "हाय", "सुनो", "ओके", "हैलो", "हेलो", "अरे", "ऐ"
+    )
+
+    private val fuzzyTargetRoots = setOf("xyro", "xero", "ziro", "zero", "zyro", "jiro", "jairo", "sairo", "syro", "gyro", "cyro")
 
     private val defaultCanonicalAliases = listOf(
         // Multi-word English / Hinglish greetings first (longest wins)
         "hey xyro", "hi xyro", "ok xyro", "okay xyro", "hello xyro", "suno xyro", "oye xyro", "are xyro",
-        "hey xero", "ok xero", "okay xero", "suno xero",
+        "hey xero", "ok xero", "okay xero", "suno xero", "hey xiro", "ok xiro", "suno xiro",
         "hey ziro", "ok ziro", "okay ziro", "suno ziro", "hi ziro",
-        "hey zero", "ok zero", "okay zero", "suno zero", "hi zero", "hello zero", "a zero", "hey 0", "ok 0",
+        "hey zero", "ok zero", "okay zero", "suno zero", "hi zero", "hello zero", "a zero", "hey 0", "ok 0", "hay zero",
         "hey xyra", "ok xyra", "suno xyra",
         "hey xylo", "ok xylo", "suno xylo",
         "hey jiro", "ok jiro", "suno jiro",
         "hey jairo", "ok jairo", "suno jairo", "hi jairo",
         "hey gyro", "ok gyro", "suno gyro", "hi gyro",
         "hey zayro", "ok zayro", "suno zayro",
-        "hey sairo", "ok sairo", "suno sairo",
-        "hey cyro", "ok cyro", "hey zyro", "ok zyro", "hey cairo", "hey shiro", "hey hero",
-        "hey x y r o", "ok x y r o",
-        // Devanagari Hindi phrases
-        "हाय ज़ायरो", "हे ज़ायरो", "सुनो ज़ायरो", "ओके ज़ायरो", "हैलो ज़ायरो", "अरे ज़ायरो",
-        "हाय जायरो", "हे जायरो", "सुनो जायरो", "ओके जायरो", "हैलो जायरो",
-        "हाय जाइरो", "हे जाइरो", "सुनो जाइरो", "ओके जाइरो",
-        "हाय जीरो", "हे जीरो", "सुनो जीरो", "ओके जीरो", "है जीरो",
-        "हाय ज़ीरो", "हे ज़ीरो", "सुनो ज़ीरो", "ओके ज़ीरो",
-        "ज़ायरो", "जायरो", "जिरो", "जाइरो", "जीरो", "ज़ीरो", "साईरो", "एक्सरो", "ज़ाइरो", "ज़ेरो",
+        "hey sairo", "ok sairo", "suno sairo", "hi sairo",
+        "hey syro", "ok syro", "suno syro", "hi syro",
+        "hey cyro", "ok cyro", "hey cairo", "hey shiro", "hey hero", "hey ciro", "hey zyro", "ok zyro",
+        "hey x y r o", "ok x y r o", "hey eye row", "hey x row",
+        // Devanagari Hindi phrases (written WITHOUT nukta — input nukta is stripped before matching!)
+        "हाय जायरो", "हे जायरो", "है जायरो", "सुनो जायरो", "ओके जायरो", "हैलो जायरो", "हेलो जायरो", "अरे जायरो",
+        "हाय जाइरो", "हे जाइरो", "है जाइरो", "सुनो जाइरो", "ओके जाइरो",
+        "हाय सायरो", "हे सायरो", "है सायरो", "सुनो सायरो", "ओके सायरो",
+        "हाय साइरो", "हे साइरो", "है साइरो", "सुनो साइरो", "ओके साइरो",
+        "हाय जीरो", "हे जीरो", "है जीरो", "सुनो जीरो", "ओके जीरो", "हेलो जीरो", "ए जीरो",
+        "हाय जिरो", "हे जिरो", "सुनो जिरो", "ओके जिरो",
+        "हाय एक्सरो", "हे एक्सरो", "सुनो एक्सरो",
+        "हाय हीरो", "हे हीरो", "सुनो हीरो",
+        "हाय शायरो", "हे शायरो", "सुनो शायरो",
+        "जायरो", "जाइरो", "जिरो", "जीरो", "जेरो", "सायरो", "साइरो", "सैरो", "एक्सरो", "एक्सायरो", "शायरो",
         // Single-word names
-        "xyro", "xyra", "xero", "ziro", "zyro", "jiro", "jairo", "zayro", "xylo", "gyro", "sairo", "cyro", "cairo", "hexyro"
+        "xyro", "xyra", "xero", "xiro", "ziro", "zyro", "jiro", "jairo", "zayro", "xylo", "gyro", "sairo", "syro", "cyro", "ciro", "cairo", "hexyro", "hexiro"
     )
 
     private val unmutePhrases = listOf(
-        "unmute xyro", "xyro unmute", "unmute zero", "unmute ziro", "unmute gyro", "unmute jairo",
+        "unmute xyro", "xyro unmute", "unmute zero", "unmute ziro", "unmute gyro", "unmute jairo", "unmute sairo",
         "unmute assistant", "xyro suno", "suno xyro wapas", "wapas suno", "start listening",
         "resume listening", "wake up xyro", "xyro wake up", "xyro chalu ho jao", "xyro on",
-        "अनम्यूट ज़ायरो", "ज़ायरो अनम्यूट", "ज़ायरो सुनो", "सुनो वापस", "अनम्यूट", "unmute"
+        "अनम्यूट जायरो", "जायरो अनम्यूट", "जायरो सुनो", "अनम्यूट जीरो", "सुनो वापस", "अनम्यूट", "unmute"
     )
 
     private val mutePhrases = listOf(
-        "mute xyro", "xyro mute", "mute zero", "mute ziro", "mute gyro", "mute jairo",
+        "mute xyro", "xyro mute", "mute zero", "mute ziro", "mute gyro", "mute jairo", "mute sairo",
         "mute assistant", "xyro chup", "xyro chup ho jao", "stop listening", "pause listening",
-        "xyro sleep", "go to sleep xyro", "chup ho jao xyro", "meri baat mat suno", "xyro band",
-        "म्यूट ज़ायरो", "ज़ायरो म्यूट", "ज़ायरो चुप", "ज़ायरो चुप हो जाओ", "जाइरो म्यूट", "सुनना बंद करो"
+        "xyro sleep", "go to sleep xyro", "chup ho jao xyro", "meri baat mat suno",
+        "म्यूट जायरो", "जायरो म्यूट", "जायरो चुप", "जायरो चुप हो जाओ", "म्यूट जीरो", "सुनना बंद करो"
     )
 
     fun isMuteCommand(rawTranscript: String): Boolean {
-        val lower = cleanText(rawTranscript)
-        if (lower.isEmpty()) return false
-        // Avoid matching "unmute" as "mute"
+        val norm = cleanText(rawTranscript)
+        if (norm.isEmpty()) return false
         if (isUnmuteCommand(rawTranscript)) return false
-        return mutePhrases.any { containsPhrase(lower, it) }
+        return mutePhrases.any { containsPhrase(norm, it) }
     }
 
     fun isUnmuteCommand(rawTranscript: String): Boolean {
-        val lower = cleanText(rawTranscript)
-        if (lower.isEmpty()) return false
-        return unmutePhrases.any { containsPhrase(lower, it) }
+        val norm = cleanText(rawTranscript)
+        if (norm.isEmpty()) return false
+        return unmutePhrases.any { containsPhrase(norm, it) }
     }
 
     fun match(
@@ -75,7 +89,9 @@ object WakeWordMatcher {
         strictMode: Boolean = false
     ): WakeWordResult {
         val cleaned = rawTranscript
-            .replace(Regex("[,!?.।]+"), " ")
+            .replace("\u093C", "") // strip Devanagari nukta (ज़ -> ज, फ़ -> फ)
+            .replace(Regex("[\\u200B-\\u200D\\uFEFF]"), "") // strip zero-width chars
+            .replace(Regex("[,!?.।:;]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (cleaned.isEmpty()) return WakeWordResult(false)
@@ -83,6 +99,7 @@ object WakeWordMatcher {
         val lower = cleaned.lowercase(Locale.ROOT)
         val candidates = buildCandidates(customWakePhrase, strictMode)
 
+        // 1. Exact phrase / alias match (longest first)
         for (phrase in candidates) {
             val idx = indexOfPhrase(lower, phrase)
             if (idx >= 0) {
@@ -97,12 +114,60 @@ object WakeWordMatcher {
                 )
             }
         }
+
+        // 2. Fuzzy greeting + wake word match (non-strict mode only)
+        if (!strictMode) {
+            val words = cleaned.split(" ").filter { it.isNotBlank() }
+            for (i in 0 until words.size - 1) {
+                val w0 = words[i].lowercase(Locale.ROOT)
+                val w1 = words[i + 1].lowercase(Locale.ROOT)
+                if (w0 in greetingPrefixes && w1.length in 3..6 && isFuzzyWakeWord(w1)) {
+                    val remainder = words.drop(i + 2).joinToString(" ").trim()
+                    return WakeWordResult(
+                        detected = true,
+                        matchedPhrase = "$w0 $w1",
+                        remainderCommand = remainder
+                    )
+                }
+            }
+        }
+
         return WakeWordResult(false)
+    }
+
+    private fun isFuzzyWakeWord(word: String): Boolean {
+        if (word in setOf("hero", "here", "were", "more", "your", "zero", "girl", "sure", "sir", "bro", "you", "two", "one")) {
+            return word == "zero"
+        }
+        return fuzzyTargetRoots.any { target -> levenshtein(word, target) <= 1 }
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    curr[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        return prev[b.length]
     }
 
     private fun cleanText(raw: String): String {
         return raw.lowercase(Locale.ROOT)
-            .replace(Regex("[,!?.।]+"), " ")
+            .replace("\u093C", "")
+            .replace(Regex("[\\u200B-\\u200D\\uFEFF]"), "")
+            .replace(Regex("[,!?.।:;]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
     }
@@ -113,18 +178,20 @@ object WakeWordMatcher {
 
     private fun buildCandidates(customWakePhrase: String?, strictMode: Boolean): List<String> {
         val list = mutableListOf<String>()
-        customWakePhrase?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let { custom ->
-            list.add(custom)
-            if (!custom.startsWith("hey ")) list.add("hey $custom")
-            if (!custom.startsWith("ok ")) list.add("ok $custom")
-            if (!custom.startsWith("suno ")) list.add("suno $custom")
-        }
+        customWakePhrase?.trim()?.lowercase(Locale.ROOT)
+            ?.replace("\u093C", "")
+            ?.takeIf { it.isNotEmpty() }?.let { custom ->
+                list.add(custom)
+                if (!custom.startsWith("hey ")) list.add("hey $custom")
+                if (!custom.startsWith("ok ")) list.add("ok $custom")
+                if (!custom.startsWith("suno ")) list.add("suno $custom")
+            }
         if (strictMode) {
             list.addAll(
                 listOf(
                     "hey xyro", "ok xyro", "okay xyro", "hi xyro", "hello xyro", "suno xyro",
-                    "हे ज़ायरो", "सुनो ज़ायरो", "हे जायरो", "सुनो जायरो",
-                    "xyro", "ज़ायरो", "जायरो"
+                    "हे जायरो", "सुनो जायरो",
+                    "xyro", "जायरो"
                 )
             )
         } else {

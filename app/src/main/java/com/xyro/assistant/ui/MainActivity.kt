@@ -59,6 +59,7 @@ data class XyroAvatarOption(
 )
 
 private enum class GlowState {
+    OFF,
     IDLE,
     LISTENING,
     SPEAKING,
@@ -76,9 +77,16 @@ class MainActivity : AppCompatActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var glowAnimator: ObjectAnimator? = null
+    private var modelBounceAnimator: ObjectAnimator? = null
     private var isVoiceListening = false
     private var isAssistantSpeaking = false
     private val timeFmt = SimpleDateFormat("hh:mm a", Locale.ROOT)
+
+    private val resumeWakeRunnable = Runnable {
+        if (prefs.assistantEnabled && !isVoiceListening) {
+            XyroWakeWordService.resumeAfterManual(this)
+        }
+    }
 
     // Exactly the 5 user-uploaded avatar models
     private val avatars = listOf(
@@ -105,10 +113,11 @@ class MainActivity : AppCompatActivity() {
                 ?.trim()
                 .orEmpty()
             if (spoken.isNotEmpty()) {
+                prefs.lastHeardDebug = "[popup] $spoken"
                 handleCommand(spoken)
             }
         }
-        mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 450L)
+        scheduleWakeResume(900L)
         refreshVisualState()
     }
 
@@ -118,13 +127,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPartial(text: String) {
-            mainHandler.post { binding.tvVoiceStatus.text = "Listening..." }
+            mainHandler.post { binding.tvVoiceStatus.text = text.take(28) }
         }
 
         override fun onRms(rmsDb: Float) {
             mainHandler.post {
                 if (XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND) {
-                    val scale = (1.0f + (rmsDb.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.32f)
+                    binding.voiceWaveRing.setVoiceRms(rmsDb)
+                    val scale = (1.0f + (rmsDb.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.28f)
                     binding.ambientGlow.scaleX = scale
                     binding.ambientGlow.scaleY = scale
                 }
@@ -161,29 +171,33 @@ class MainActivity : AppCompatActivity() {
             context = this,
             onListeningChanged = { listening ->
                 isVoiceListening = listening
-                refreshVisualState()
-                if (!listening) {
-                    mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
+                if (listening) {
+                    mainHandler.removeCallbacks(resumeWakeRunnable)
+                } else {
+                    scheduleWakeResume(900L)
                 }
+                refreshVisualState()
             },
-            onPartialResult = {
-                binding.tvVoiceStatus.text = "Sun raha hai..."
+            onPartialResult = { partial ->
+                binding.tvVoiceStatus.text = partial.take(28)
             },
             onFinalResult = { text ->
+                binding.tvVoiceStatus.text = "Heard: ${text.take(24)}"
                 handleCommand(text)
             },
             onError = { msg, shouldFallback ->
                 binding.tvVoiceStatus.text = msg
-                if (shouldFallback && !prefs.assistantMuted) {
+                if (shouldFallback && prefs.assistantEnabled && !prefs.assistantMuted) {
                     launchSystemVoicePopup()
                 } else {
-                    mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
+                    scheduleWakeResume(900L)
                     refreshVisualState()
                 }
             },
             onRmsChanged = { rms ->
                 if (isVoiceListening) {
-                    val scale = (1.0f + (rms.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.32f)
+                    binding.voiceWaveRing.setVoiceRms(rms)
+                    val scale = (1.0f + (rms.coerceIn(0f, 10f) / 26f)).coerceIn(1.0f, 1.28f)
                     binding.ambientGlow.scaleX = scale
                     binding.ambientGlow.scaleY = scale
                 }
@@ -233,6 +247,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         glowAnimator?.cancel()
+        modelBounceAnimator?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         voice.release()
     }
@@ -333,13 +348,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun scheduleWakeResume(delayMs: Long) {
+        mainHandler.removeCallbacks(resumeWakeRunnable)
+        mainHandler.postDelayed(resumeWakeRunnable, delayMs)
+    }
+
     private fun setupMuteAndHandsFree() {
+        binding.btnPowerToggle.setOnClickListener {
+            val nextEnabled = !prefs.assistantEnabled
+            applyAssistantPower(nextEnabled)
+        }
+
         binding.btnMuteToggle.setOnClickListener {
+            if (!prefs.assistantEnabled) {
+                applyAssistantPower(true)
+                return@setOnClickListener
+            }
             val nextMuted = !prefs.assistantMuted
             applyAssistantMute(nextMuted)
         }
 
         binding.btnHandsFreeToggle.setOnClickListener {
+            if (!prefs.assistantEnabled) {
+                applyAssistantPower(true)
+                return@setOnClickListener
+            }
             if (XyroWakeWordService.isRunning) {
                 XyroWakeWordService.stop(this)
                 updateHandsFreeUi(HandsFreeState.STOPPED, "Off")
@@ -359,6 +392,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyAssistantPower(enabled: Boolean) {
+        prefs.assistantEnabled = enabled
+        mainHandler.removeCallbacks(resumeWakeRunnable)
+        if (!enabled) {
+            voice.stopSpeaking()
+            voice.stopListening()
+            XyroWakeWordService.stop(this)
+            isVoiceListening = false
+            isAssistantSpeaking = false
+        } else {
+            prefs.assistantMuted = false
+            if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                XyroWakeWordService.start(this)
+            }
+        }
+        refreshVisualState()
+    }
+
     private fun applyAssistantMute(muted: Boolean) {
         prefs.assistantMuted = muted
         if (muted) {
@@ -369,7 +420,7 @@ class MainActivity : AppCompatActivity() {
         refreshVisualState()
     }
 
-    private fun updateHandsFreeUi(state: HandsFreeState, statusText: String) {
+    private fun updateHandsFreeUi(state: HandsFreeState, @Suppress("UNUSED_PARAMETER") statusText: String) {
         when (state) {
             HandsFreeState.SLEEPING_WAKE -> {
                 binding.btnHandsFreeToggle.text = "Wake: ON"
@@ -400,31 +451,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshVisualState() {
-        val muted = prefs.assistantMuted || XyroWakeWordService.currentState == HandsFreeState.MUTED
-        val speaking = isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING
-        val listening = isVoiceListening || XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND
+        val enabled = prefs.assistantEnabled
+        val muted = enabled && (prefs.assistantMuted || XyroWakeWordService.currentState == HandsFreeState.MUTED)
+        val speaking = enabled && (isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING)
+        val listening = enabled && (isVoiceListening || XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND)
 
         val glowState = when {
+            !enabled -> GlowState.OFF
             muted -> GlowState.MUTED
             speaking -> GlowState.SPEAKING
             listening -> GlowState.LISTENING
             else -> GlowState.IDLE
         }
 
+        // Power ON/OFF button
+        binding.btnPowerToggle.text = if (enabled) "⏻  ON" else "⏻  OFF"
+        binding.btnPowerToggle.setTextColor(
+            ContextCompat.getColor(this, if (enabled) R.color.xyro_emerald else R.color.xyro_rose)
+        )
+
         // Mute button look
-        binding.btnMuteToggle.text = if (muted) "🔇  Muted — Tap to Unmute" else "🔊  Mute Xyro"
+        binding.btnMuteToggle.text = if (muted) "🔇  Unmute" else "🔊  Mute"
         binding.btnMuteToggle.setTextColor(
             ContextCompat.getColor(this, if (muted) R.color.xyro_rose else R.color.xyro_text_primary)
         )
+        binding.btnMuteToggle.alpha = if (enabled) 1.0f else 0.45f
 
-        // Status pill text + dot color
-        val (statusLabel, dotHex, glowRes, rimRes) = when (glowState) {
-            GlowState.LISTENING -> Quad("Sun raha hai...", "#22D3EE", R.drawable.glow_listening, R.drawable.rim_listening)
-            GlowState.SPEAKING -> Quad("Bol raha hai...", "#F59E0B", R.drawable.glow_speaking, R.drawable.rim_speaking)
-            GlowState.MUTED -> Quad("Muted", "#F43F5E", R.drawable.glow_muted, R.drawable.rim_muted)
+        // Status pill, ambient glow (BLUE=listening, YELLOW=speaking), rim & animated wave ring
+        val (statusLabel, dotHex, glowRes, rimRes, waveMode) = when (glowState) {
+            GlowState.OFF -> Penta("OFF", "#64748B", R.drawable.glow_idle, R.drawable.rim_idle, WaveMode.OFF)
+            GlowState.LISTENING -> Penta("Sun raha hai...", "#38BDF8", R.drawable.glow_listening, R.drawable.rim_listening, WaveMode.LISTENING_BLUE)
+            GlowState.SPEAKING -> Penta("Bol raha hai...", "#FACC15", R.drawable.glow_speaking, R.drawable.rim_speaking, WaveMode.SPEAKING_YELLOW)
+            GlowState.MUTED -> Penta("Muted", "#F43F5E", R.drawable.glow_muted, R.drawable.rim_muted, WaveMode.MUTED)
             GlowState.IDLE -> {
-                val lbl = if (XyroWakeWordService.isRunning) "Ready • Hey Xyro" else "Tap to speak"
-                Quad(lbl, "#38BDF8", R.drawable.glow_idle, R.drawable.rim_idle)
+                val lbl = if (XyroWakeWordService.isRunning) "ON • Hey Xyro" else "Tap to speak"
+                Penta(lbl, "#60A5FA", R.drawable.glow_idle, R.drawable.rim_idle, WaveMode.IDLE)
             }
         }
 
@@ -435,25 +496,64 @@ class MainActivity : AppCompatActivity() {
         }
         binding.ambientGlow.setBackgroundResource(glowRes)
         binding.modelRim.setBackgroundResource(rimRes)
+        binding.voiceWaveRing.mode = waveMode
+        binding.btnVoiceOrb.alpha = if (enabled) 1.0f else 0.42f
 
         glowAnimator?.cancel()
-        if (glowState == GlowState.LISTENING || glowState == GlowState.SPEAKING) {
-            val maxScale = if (glowState == GlowState.LISTENING) 1.18f else 1.13f
-            glowAnimator = ObjectAnimator.ofPropertyValuesHolder(
-                binding.ambientGlow,
-                PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, maxScale),
-                PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, maxScale),
-                PropertyValuesHolder.ofFloat(View.ALPHA, 0.72f, 1.0f)
-            ).apply {
-                duration = if (glowState == GlowState.LISTENING) 650L else 950L
-                repeatCount = ObjectAnimator.INFINITE
-                repeatMode = ObjectAnimator.REVERSE
-                start()
+        modelBounceAnimator?.cancel()
+        binding.btnVoiceOrb.scaleX = 1.0f
+        binding.btnVoiceOrb.scaleY = 1.0f
+
+        when (glowState) {
+            GlowState.LISTENING -> {
+                glowAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                    binding.ambientGlow,
+                    PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, 1.18f),
+                    PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, 1.18f),
+                    PropertyValuesHolder.ofFloat(View.ALPHA, 0.72f, 1.0f)
+                ).apply {
+                    duration = 620L
+                    repeatCount = ObjectAnimator.INFINITE
+                    repeatMode = ObjectAnimator.REVERSE
+                    start()
+                }
             }
-        } else {
-            binding.ambientGlow.scaleX = 1.0f
-            binding.ambientGlow.scaleY = 1.0f
-            binding.ambientGlow.alpha = if (glowState == GlowState.MUTED) 0.55f else 0.75f
+            GlowState.SPEAKING -> {
+                glowAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                    binding.ambientGlow,
+                    PropertyValuesHolder.ofFloat(View.SCALE_X, 0.95f, 1.22f),
+                    PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.95f, 1.22f),
+                    PropertyValuesHolder.ofFloat(View.ALPHA, 0.78f, 1.0f)
+                ).apply {
+                    duration = 520L
+                    repeatCount = ObjectAnimator.INFINITE
+                    repeatMode = ObjectAnimator.REVERSE
+                    start()
+                }
+                modelBounceAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                    binding.btnVoiceOrb,
+                    PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 1.045f),
+                    PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 1.045f)
+                ).apply {
+                    duration = 380L
+                    repeatCount = ObjectAnimator.INFINITE
+                    repeatMode = ObjectAnimator.REVERSE
+                    start()
+                }
+            }
+            GlowState.OFF -> {
+                binding.ambientGlow.alpha = 0.0f
+            }
+            GlowState.MUTED -> {
+                binding.ambientGlow.scaleX = 1.0f
+                binding.ambientGlow.scaleY = 1.0f
+                binding.ambientGlow.alpha = 0.55f
+            }
+            GlowState.IDLE -> {
+                binding.ambientGlow.scaleX = 1.0f
+                binding.ambientGlow.scaleY = 1.0f
+                binding.ambientGlow.alpha = 0.70f
+            }
         }
     }
 
@@ -480,6 +580,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupVoiceAndInput() {
         binding.btnVoiceOrb.setOnClickListener {
+            if (!prefs.assistantEnabled) {
+                Toast.makeText(this, "Xyro is OFF — tap ⏻ ON first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            // Cancel any pending WakeWordService resume so it NEVER steals the mic!
+            mainHandler.removeCallbacks(resumeWakeRunnable)
+
             // Barge-in: if Xyro is speaking, stop talking immediately and listen!
             if (isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING) {
                 voice.stopSpeaking()
@@ -496,9 +603,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Allow Microphone permission to speak", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            // If user taps while muted, allow unmute command or tap Unmute directly
             XyroWakeWordService.pauseTemporarily(this)
-            voice.startListening()
+            mainHandler.postDelayed({ voice.startListening() }, 180L)
         }
 
         binding.btnSendCommand.setOnClickListener { submitTypedCommand() }
@@ -511,6 +617,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchSystemVoicePopup() {
+        mainHandler.removeCallbacks(resumeWakeRunnable)
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -521,7 +628,7 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             XyroCrashGuard.record(this, "POPUP_MIC", t)
             Toast.makeText(this, "Voice service unavailable. Use ≡ drawer to type.", Toast.LENGTH_SHORT).show()
-            mainHandler.postDelayed({ XyroWakeWordService.resumeAfterManual(this) }, 400L)
+            scheduleWakeResume(600L)
         }
     }
 
@@ -532,7 +639,25 @@ class MainActivity : AppCompatActivity() {
         handleCommand(text)
     }
 
-    private fun handleCommand(input: String) {
+    private fun handleCommand(rawInput: String) {
+        if (!prefs.assistantEnabled) return
+        // Strip leading wake word if user tapped mic and said "Hey Xyro light chalu kar do"
+        val wakeCheck = WakeWordMatcher.match(rawInput, prefs.wakePhrase, prefs.strictWakeWord)
+        val input = if (wakeCheck.detected && wakeCheck.remainderCommand.isNotBlank()) {
+            wakeCheck.remainderCommand
+        } else if (wakeCheck.detected && wakeCheck.remainderCommand.isBlank() && !WakeWordMatcher.isMuteCommand(rawInput) && !WakeWordMatcher.isUnmuteCommand(rawInput)) {
+            binding.tvVoiceStatus.text = "Haan boliye..."
+            if (prefs.speakReplies) {
+                voice.speak(
+                    if (prefs.recognitionLocale.startsWith("hi")) "Haan boliye" else "Yes, listening",
+                    if (prefs.recognitionLocale.startsWith("hi")) com.xyro.assistant.model.LanguageMode.HINGLISH else com.xyro.assistant.model.LanguageMode.ENGLISH
+                )
+            }
+            return
+        } else {
+            rawInput
+        }
+
         // Respect Mute mode: ignore every command except Unmute!
         if (prefs.assistantMuted && !WakeWordMatcher.isUnmuteCommand(input)) {
             binding.tvVoiceStatus.text = "Muted — say 'unmute Xyro'"
@@ -895,6 +1020,14 @@ class MainActivity : AppCompatActivity() {
         })
 
         binding.permissionsContainer.addView(makeActionRow(
+            "👂 Last Heard by Mic",
+            prefs.lastHeardDebug
+        ) {
+            prefs.lastHeardDebug = "Cleared"
+            renderPermissions()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
             "🩺 Last Voice Diagnostic",
             prefs.lastErrorLog
         ) {
@@ -1053,5 +1186,5 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class Penta<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 }

@@ -176,10 +176,10 @@ class XyroOverlayBubble(private val context: Context) {
 
     private fun applyStateVisuals(state: HandsFreeState, textOverride: String?) {
         val (dotHex, strokeHex, label) = when (state) {
-            HandsFreeState.AWAKE_COMMAND -> Triple("#10B981", "#22D3EE", "Sun raha hai...")
-            HandsFreeState.SPEAKING -> Triple("#F59E0B", "#C084FC", "Bol raha hai...")
+            HandsFreeState.AWAKE_COMMAND -> Triple("#38BDF8", "#2563EB", "Sun raha hai...")
+            HandsFreeState.SPEAKING -> Triple("#FACC15", "#F59E0B", "Bol raha hai...")
             HandsFreeState.MUTED -> Triple("#F43F5E", "#F43F5E", "Muted")
-            HandsFreeState.SLEEPING_WAKE -> Triple("#22D3EE", "#38BDF8", "Ready • Hey Xyro")
+            HandsFreeState.SLEEPING_WAKE -> Triple("#60A5FA", "#38BDF8", "ON • Hey Xyro")
             HandsFreeState.PAUSED -> Triple("#F59E0B", "#64748B", "Paused")
             HandsFreeState.STOPPED -> Triple("#64748B", "#334155", "Off")
         }

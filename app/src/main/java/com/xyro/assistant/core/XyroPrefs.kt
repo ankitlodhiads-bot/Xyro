@@ -37,6 +37,14 @@ class XyroPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_OVERLAY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_OVERLAY_ENABLED, value).apply()
 
+    var assistantEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ASSISTANT_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_ASSISTANT_ENABLED, value).apply()
+
+    var lastHeardDebug: String
+        get() = prefs.getString(KEY_LAST_HEARD, "Waiting for speech...") ?: "Waiting for speech..."
+        set(value) = prefs.edit().putString(KEY_LAST_HEARD, value).apply()
+
     var lastErrorLog: String
         get() = prefs.getString(KEY_LAST_ERROR, "No errors recorded") ?: "No errors recorded"
         set(value) = prefs.edit().putString(KEY_LAST_ERROR, value).apply()
@@ -48,8 +56,10 @@ class XyroPrefs(context: Context) {
         private const val KEY_SPEAK_REPLIES = "speak_replies"
         private const val KEY_HANDS_FREE = "hands_free_enabled"
         private const val KEY_ASSISTANT_MUTED = "assistant_muted"
+        private const val KEY_ASSISTANT_ENABLED = "assistant_enabled"
         private const val KEY_AVATAR = "selected_avatar"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+        private const val KEY_LAST_HEARD = "last_heard_debug"
         private const val KEY_LAST_ERROR = "last_error_log"
     }
 }
