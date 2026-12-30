@@ -190,7 +190,8 @@ class XyroAccessibilityService : AccessibilityService() {
                 "skip ad", "skip ads", "skip video", "skip",
                 "विज्ञापन छोड़ें", "स्किप करें", "स्किप"
             ),
-            viewIdHints = listOf("skip_ad_button", "skip_ad_button_text", "ad_skip")
+            viewIdHints = listOf("skip_ad_button", "skip_ad_button_text", "ad_skip"),
+            strictShortButton = true
         )
         if (clickedSkip) {
             lastAutoSkipMs = System.currentTimeMillis()
@@ -222,21 +223,28 @@ class XyroAccessibilityService : AccessibilityService() {
         for (node in matches) {
             if (clickSelfOrParent(node)) return true
         }
-        return findAndClickRecursive(root, listOf(target), emptyList())
+        return findAndClickRecursive(root, listOf(target), emptyList(), strictShortButton = false)
     }
 
     private fun clickFirstMatching(
         root: AccessibilityNodeInfo,
         terms: List<String>,
-        viewIdHints: List<String>
+        viewIdHints: List<String>,
+        strictShortButton: Boolean = true
     ): Boolean {
-        // First pass: exact/contains match on viewId (fastest & most reliable on YT/IG/FB)
-        if (findAndClickRecursive(root, terms, viewIdHints)) return true
-        // Second pass: Android indexed text search
+        // First pass: exact/prefix & viewId match (fastest & avoids tapping captions/titles)
+        if (findAndClickRecursive(root, terms, viewIdHints, strictShortButton = strictShortButton)) return true
+        // Second pass: Android indexed text search WITH same strict & negative guards
         for (term in terms) {
             val nodes = runCatching { root.findAccessibilityNodeInfosByText(term) }.getOrNull().orEmpty()
             for (n in nodes) {
-                if (clickSelfOrParent(n)) return true
+                val label = n.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                val desc = n.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                if (matchesButtonText(label, desc, listOf(term), strictShortButton) &&
+                    !isNegativeActionNode(label, desc, terms)
+                ) {
+                    if (clickSelfOrParent(n)) return true
+                }
             }
         }
         return false
@@ -246,31 +254,66 @@ class XyroAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         terms: List<String>,
         viewIdHints: List<String>,
-        depth: Int = 0
+        depth: Int = 0,
+        strictShortButton: Boolean = true
     ): Boolean {
         if (node == null || depth > 18) return false
-        val label = node.text?.toString()?.lowercase(Locale.ROOT).orEmpty()
-        val desc = node.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        val label = node.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val id = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
 
         val idHit = viewIdHints.isNotEmpty() && id.isNotEmpty() && viewIdHints.any { id.contains(it) }
-        val textHit = (label.isNotEmpty() || desc.isNotEmpty()) && terms.any { term ->
-            (label == term || desc == term) ||
-                (term.length >= 4 && (label.contains(term) || desc.contains(term)))
-        }
+        val textHit = matchesButtonText(label, desc, terms, strictShortButton)
 
-        if (idHit || textHit) {
-            // Avoid accidentally clicking "Following" or "Subscribed" or "Unlike" or "Dislike"
-            val skipNegative = (terms.contains("follow") && label.contains("following")) ||
-                (terms.contains("subscribe") && label.contains("subscribed")) ||
-                (terms.contains("like") && (desc.contains("dislike") || label.contains("dislike") || desc.contains("unlike")))
-            if (!skipNegative && clickSelfOrParent(node)) return true
+        if ((idHit || textHit) && !isNegativeActionNode(label, desc, terms)) {
+            if (clickSelfOrParent(node)) return true
         }
 
         for (i in 0 until node.childCount) {
-            if (findAndClickRecursive(node.getChild(i), terms, viewIdHints, depth + 1)) return true
+            if (findAndClickRecursive(node.getChild(i), terms, viewIdHints, depth + 1, strictShortButton)) return true
         }
         return false
+    }
+
+    private fun matchesButtonText(
+        label: String,
+        desc: String,
+        terms: List<String>,
+        strictShortButton: Boolean
+    ): Boolean {
+        if (label.isEmpty() && desc.isEmpty()) return false
+        return terms.any { term ->
+            val t = term.lowercase(Locale.ROOT)
+            val isMultiWord = t.contains(" ")
+            val labelOk = label.isNotEmpty() && (!strictShortButton || label.length <= 32) && (
+                label == t ||
+                    label.startsWith("$t ") ||
+                    label.startsWith("$t(") ||
+                    label.startsWith("$t,") ||
+                    (isMultiWord && label.contains(t)) ||
+                    (!strictShortButton && t.length >= 4 && label.contains(t))
+                )
+            val descOk = desc.isNotEmpty() && (!strictShortButton || desc.length <= 40) && (
+                desc == t ||
+                    desc.startsWith("$t ") ||
+                    desc.startsWith("$t(") ||
+                    desc.startsWith("$t,") ||
+                    (isMultiWord && desc.contains(t)) ||
+                    (!strictShortButton && t.length >= 4 && desc.contains(t))
+                )
+            labelOk || descOk
+        }
+    }
+
+    private fun isNegativeActionNode(label: String, desc: String, terms: List<String>): Boolean {
+        val hasFollow = terms.contains("follow")
+        val hasSub = terms.contains("subscribe")
+        val hasLike = terms.contains("like")
+        val hasSave = terms.contains("save")
+        return (hasFollow && (label.contains("following") || desc.contains("following") || label.contains("followers") || desc.contains("followers"))) ||
+            (hasSub && (label.contains("subscribed") || desc.contains("subscribed") || label.contains("subscribers") || desc.contains("subscribers"))) ||
+            (hasLike && (label.contains("dislike") || desc.contains("dislike") || label.contains("unlike") || desc.contains("unlike"))) ||
+            (hasSave && (label == "saved" || desc.contains("unsave") || label.contains("unsave")))
     }
 
     private fun containsExactLabel(node: AccessibilityNodeInfo?, labels: List<String>, depth: Int = 0): Boolean {

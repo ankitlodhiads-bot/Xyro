@@ -324,7 +324,7 @@ object XyroNluEngine {
         if (containsAny(n, "auto skip off", "auto skip ad off", "auto skip ads off", "autoskip off", "auto skip band", "ad skip band", "auto skip disable")) {
             return XyroIntent.SetAutoSkipAds(false) to 0.97f
         }
-        if (n == "skip" || containsAny(n, "skip ad", "skip ads", "ad skip", "add skip", "skip add", "skip this ad", "ad hatao", "ad chhodo")) {
+        if (n == "skip" || containsAny(n, "skip ad", "skip ads", "skip the ad", "ad skip", "ad ko skip", "add skip", "skip add", "skip this ad", "ad hatao", "ad chhodo")) {
             return XyroIntent.SkipAdNow to 0.96f
         }
 
@@ -333,14 +333,14 @@ object XyroNluEngine {
             return XyroIntent.ReelComment(open = false) to 0.96f
         }
         if (n in setOf("comment", "comments", "comment section") ||
-            containsAny(n, "open comment", "open comments", "show comment", "show comments", "comment dikhao", "comments dikhao", "comment kholo", "comments kholo", "read comment", "read comments")
+            containsAny(n, "open comment", "open comments", "show comment", "show comments", "comment dikhao", "comments dikhao", "comment kholo", "comments kholo", "comment khol do", "comments khol do", "read comment", "read comments")
         ) {
             return XyroIntent.ReelComment(open = true) to 0.96f
         }
         if (containsAny(n, "share to whatsapp", "share on whatsapp", "whatsapp pe share", "whatsapp par share", "whatsapp pe bhejo", "whatsapp par bhejo", "send to whatsapp", "send on whatsapp")) {
             return XyroIntent.ReelShare("whatsapp") to 0.97f
         }
-        val shareTargetMatch = Regex("^(?:share|send)(?:\\s+(?:this|reel|video|short))?\\s+(?:to|on|pe|par)\\s+(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|x|gmail|email|messages|sms|copy link|copy)$").find(n)
+        val shareTargetMatch = Regex("^(?:share|send)(?:\\s+(?:this|that|it|reel|video|short|post)){0,2}\\s+(?:to|on|pe|par)\\s+(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|x|gmail|email|messages|sms|copy link|copy)$").find(n)
             ?: Regex("^(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|gmail)\\s+(?:pe|par)\\s+(?:share|bhejo)(?:\\s+(?:karo|kardo))?$").find(n)
         if (shareTargetMatch != null) {
             val rawTarget = shareTargetMatch.groupValues[1].trim()
@@ -364,13 +364,13 @@ object XyroNluEngine {
         if (n in setOf("follow", "follow karo", "follow kardo", "follow him", "follow her", "follow this", "subscribe", "subscribe karo", "subscribe kardo", "subscribe channel")) {
             return XyroIntent.ReelFollow to 0.94f
         }
-        if (n in setOf("next", "up", "next reel", "next reels", "next short", "next shorts", "next video", "next one", "agla", "agla reel", "agla video", "agla short", "agli reel", "agli video", "aage badhao")) {
+        if (n in setOf("next", "up", "next reel", "next reels", "next short", "next shorts", "next video", "next one", "reel next", "reel next karo", "agla", "agla wala", "agla reel", "agla video", "agla short", "agli reel", "agli video", "aage badhao")) {
             return XyroIntent.ReelNext to 0.96f
         }
-        if (n in setOf("previous", "prev", "previous reel", "prev reel", "previous short", "previous video", "last reel", "last video", "pichla", "pichla reel", "pichla video", "pichli reel", "pichli video")) {
+        if (n in setOf("previous", "prev", "previous reel", "prev reel", "previous short", "previous video", "last reel", "last video", "pichla", "pichla wala", "pichla reel", "pichla video", "pichli reel", "pichli video")) {
             return XyroIntent.ReelPrevious to 0.96f
         }
-        if (n in setOf("pause", "pause video", "pause reel", "pause karo", "pause kardo", "ruko", "roko", "play", "play video", "play reel", "resume", "resume video", "resume reel", "video chalao", "reel chalao", "chalao", "unpause")) {
+        if (n in setOf("pause", "pause video", "pause reel", "pause karo", "pause kardo", "video pause karo", "video roko", "reel roko", "ruko", "roko", "play", "play video", "play reel", "resume", "resume video", "resume reel", "video chalao", "reel chalao", "chalao", "unpause")) {
             return XyroIntent.MediaPlayPause to 0.94f
         }
 
@@ -529,7 +529,7 @@ object XyroNluEngine {
 
         // 19. Calendar / Reminders / Meetings
         if (containsAnyWord(tokens, "calendar", "event", "events", "meeting", "schedule", "appointment", "reminder", "yaad")) {
-            return parseCalendarIntent(raw, n) to 0.91f
+            return parseCalendarIntent(n) to 0.91f
         }
 
         // 20. Maps & Navigation
@@ -807,7 +807,7 @@ object XyroNluEngine {
         return XyroIntent.TaskAdd(title, due, priority)
     }
 
-    private fun parseCalendarIntent(raw: String, n: String): XyroIntent {
+    private fun parseCalendarIntent(n: String): XyroIntent {
         if (containsAny(n, "show", "list", "dikhao", "batao", "what is on", "today schedule", "aaj ka schedule", "kya hai")) {
             return XyroIntent.CalendarList
         }

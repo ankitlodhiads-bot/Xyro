@@ -165,11 +165,21 @@ class XyroNluEngineTest {
         assertEquals(XyroIntent.MediaPlayPause, XyroNluEngine.parse("play video").intent)
 
         assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("skip ad").intent)
+        assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("skip the ad").intent)
         assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("ad skip karo").intent)
+        assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("ad ko skip karo").intent)
         assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("विज्ञापन छोड़ें").intent)
         assertEquals(XyroIntent.SetAutoSkipAds(true), XyroNluEngine.parse("auto skip on").intent)
         assertEquals(XyroIntent.SetAutoSkipAds(false), XyroNluEngine.parse("auto skip off").intent)
         assertEquals(XyroIntent.SetAutoSkipAds(false), XyroNluEngine.parse("ad skip band karo").intent)
+
+        // Multi-word phrasing regressions caught in audit
+        assertEquals(XyroIntent.ReelShare("whatsapp"), XyroNluEngine.parse("share this reel to whatsapp").intent)
+        assertEquals(XyroIntent.ReelComment(open = true), XyroNluEngine.parse("comment khol do").intent)
+        assertEquals(XyroIntent.ReelNext, XyroNluEngine.parse("agla wala").intent)
+        assertEquals(XyroIntent.ReelPrevious, XyroNluEngine.parse("pichla wala").intent)
+        assertEquals(XyroIntent.MediaPlayPause, XyroNluEngine.parse("video roko").intent)
+        assertEquals(XyroIntent.MediaPlayPause, XyroNluEngine.parse("video pause karo").intent)
 
         // Ensure compound YouTube query is not hijacked by bare "chalao"
         val yt = XyroNluEngine.parse("YouTube pe lofi chalao")

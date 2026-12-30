@@ -209,7 +209,13 @@ class DeviceController(private val context: Context) {
             SettingTarget.AUTO_ROTATE -> Settings.ACTION_DISPLAY_SETTINGS
             SettingTarget.STORAGE -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
             SettingTarget.APPS -> Settings.ACTION_APPLICATION_SETTINGS
-            SettingTarget.NOTIFICATIONS -> Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+            SettingTarget.NOTIFICATIONS -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+                } else {
+                    Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                }
+            }
             SettingTarget.ACCESSIBILITY -> Settings.ACTION_ACCESSIBILITY_SETTINGS
             SettingTarget.SECURITY -> Settings.ACTION_SECURITY_SETTINGS
             SettingTarget.DATE_TIME -> Settings.ACTION_DATE_SETTINGS
@@ -221,7 +227,12 @@ class DeviceController(private val context: Context) {
             SettingTarget.GENERAL -> Settings.ACTION_SETTINGS
         }
 
-        return tryStart(Intent(action)) || tryStart(Intent(Settings.ACTION_SETTINGS))
+        val intent = Intent(action).apply {
+            if (action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        }
+        return tryStart(intent) || tryStart(Intent(Settings.ACTION_SETTINGS))
     }
 
     fun getBatteryLevel(): Pair<Int, Boolean> {

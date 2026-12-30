@@ -500,7 +500,7 @@ class XyroWakeWordService : Service() {
                             }
                             // Ultra-fast partial execution for crisp unambiguous Reels/Shorts/Nav commands!
                             val lower = first.lowercase(Locale.ROOT).trim()
-                            if (lower in fastPartialCommands && noiseGate.hasSpeechEnergy()) {
+                            if (lower in fastPartialCommands && (noiseGate.hasSpeechEnergy() || lower.contains(" "))) {
                                 wakeHandledThisCycle = true
                                 destroyRecognizerSafe()
                                 executeAndSpeak(first, silentIfUnknown = true)
@@ -745,6 +745,8 @@ class XyroWakeWordService : Service() {
      */
     private fun muteBeepStreamsTemporarily() {
         if (!prefs.silentMicRestarts || streamsMutedByUs) return
+        // Do not touch beep streams when the phone is already in Vibrate/Silent mode
+        if (runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL) != AudioManager.RINGER_MODE_NORMAL) return
         mainHandler.removeCallbacks(restoreStreamsRunnable)
         try {
             val sysAlreadyMuted = audioManager.isStreamMute(AudioManager.STREAM_SYSTEM)
@@ -920,13 +922,13 @@ class XyroWakeWordService : Service() {
 
         // Crisp unambiguous commands eligible for instant execution on partial speech results
         private val fastPartialCommands = setOf(
-            "next", "next reel", "next short", "agla reel",
-            "previous", "prev", "previous reel", "pichla reel",
+            "next", "next reel", "next short", "agla reel", "agla wala",
+            "previous", "prev", "previous reel", "pichla reel", "pichla wala",
             "like", "like karo",
-            "open comment", "open comments", "comment dikhao", "comment kholo",
+            "open comment", "open comments", "comment dikhao", "comment kholo", "comment khol do",
             "close comment", "close comments", "comment band",
-            "pause", "pause video", "play video",
-            "skip ad", "skip ads", "ad skip",
+            "pause", "pause video", "video pause karo", "video roko", "play video",
+            "skip ad", "skip ads", "skip the ad", "ad skip",
             "scroll down", "scroll up", "back", "home"
         )
 
