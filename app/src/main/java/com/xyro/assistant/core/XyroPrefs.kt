@@ -53,6 +53,14 @@ class XyroPrefs(context: Context) {
         get() = prefs.getString(KEY_TTS_VOICE_EN, "") ?: ""
         set(value) = prefs.edit().putString(KEY_TTS_VOICE_EN, value).apply()
 
+    var speechRate: Float
+        get() = prefs.getFloat(KEY_SPEECH_RATE, 0.85f)
+        set(value) = prefs.edit().putFloat(KEY_SPEECH_RATE, value.coerceIn(0.6f, 1.3f)).apply()
+
+    var noiseFilterLevel: String
+        get() = prefs.getString(KEY_NOISE_FILTER, NoiseFilterLevel.MEDIUM.name) ?: NoiseFilterLevel.MEDIUM.name
+        set(value) = prefs.edit().putString(KEY_NOISE_FILTER, value).apply()
+
     var lastHeardDebug: String
         get() = prefs.getString(KEY_LAST_HEARD, "Waiting for speech...") ?: "Waiting for speech..."
         set(value) = prefs.edit().putString(KEY_LAST_HEARD, value).apply()
@@ -72,6 +80,8 @@ class XyroPrefs(context: Context) {
         private const val KEY_PREFER_OFFLINE = "prefer_offline_speech"
         private const val KEY_TTS_VOICE_HI = "tts_voice_hi"
         private const val KEY_TTS_VOICE_EN = "tts_voice_en"
+        private const val KEY_SPEECH_RATE = "speech_rate"
+        private const val KEY_NOISE_FILTER = "noise_filter_level"
         private const val KEY_AVATAR = "selected_avatar"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_LAST_HEARD = "last_heard_debug"

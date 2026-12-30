@@ -236,10 +236,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        XyroWakeWordService.isAppInForeground = true
         XyroWakeWordService.listener = wakeListener
+        if (prefs.assistantEnabled && !prefs.assistantMuted && hasPerm(Manifest.permission.RECORD_AUDIO) && !XyroWakeWordService.isRunning) {
+            XyroWakeWordService.start(this)
+        }
         updateHandsFreeUi(
             XyroWakeWordService.currentState,
-            if (prefs.assistantMuted) "Muted" else "Listening for \"${prefs.wakePhrase}\""
+            if (prefs.assistantMuted) "Muted" else "Listening directly"
         )
         refreshVisualState()
         renderPermissions()
@@ -248,6 +252,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        XyroWakeWordService.isAppInForeground = false
         if (XyroWakeWordService.listener === wakeListener) {
             XyroWakeWordService.listener = null
         }
@@ -464,7 +469,11 @@ class MainActivity : AppCompatActivity() {
         val enabled = prefs.assistantEnabled
         val muted = enabled && (prefs.assistantMuted || XyroWakeWordService.currentState == HandsFreeState.MUTED)
         val speaking = enabled && (isAssistantSpeaking || XyroWakeWordService.currentState == HandsFreeState.SPEAKING)
-        val listening = enabled && (isVoiceListening || XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND)
+        val listening = enabled && (
+            isVoiceListening ||
+                XyroWakeWordService.currentState == HandsFreeState.AWAKE_COMMAND ||
+                (XyroWakeWordService.isRunning && XyroWakeWordService.isAppInForeground && XyroWakeWordService.currentState == HandsFreeState.SLEEPING_WAKE)
+            )
 
         val glowState = when {
             !enabled -> GlowState.OFF
@@ -1091,6 +1100,39 @@ class MainActivity : AppCompatActivity() {
             "🎙️ Select English Voice: ${prefs.preferredTtsVoiceEn.ifBlank { "Auto (Default)" }}",
             "Pick installed English voice on your phone"
         ) { showVoicePickerDialog("en", "Choose English Voice") })
+
+        val curNoise = com.xyro.assistant.core.NoiseFilterLevel.fromName(prefs.noiseFilterLevel)
+        binding.permissionsContainer.addView(makeActionRow(
+            "🌬️ Noise & Wind Filter: ${curNoise.label}",
+            "Tap to switch LOW → MEDIUM → HIGH (blocks wind, fan & background hum)"
+        ) {
+            val next = when (curNoise) {
+                com.xyro.assistant.core.NoiseFilterLevel.LOW -> com.xyro.assistant.core.NoiseFilterLevel.MEDIUM
+                com.xyro.assistant.core.NoiseFilterLevel.MEDIUM -> com.xyro.assistant.core.NoiseFilterLevel.HIGH
+                com.xyro.assistant.core.NoiseFilterLevel.HIGH -> com.xyro.assistant.core.NoiseFilterLevel.LOW
+            }
+            prefs.noiseFilterLevel = next.name
+            renderPermissions()
+        })
+
+        val speedLabel = when {
+            prefs.speechRate <= 0.74f -> "0.70x (Very Slow & Clear)"
+            prefs.speechRate <= 0.89f -> "0.85x (Clear — Default)"
+            prefs.speechRate <= 0.99f -> "0.95x (Natural)"
+            else -> "1.05x (Fast)"
+        }
+        binding.permissionsContainer.addView(makeActionRow(
+            "🐢 Voice Speed: $speedLabel",
+            "Tap to adjust Xyro speaking speed for maximum clarity"
+        ) {
+            prefs.speechRate = when {
+                prefs.speechRate <= 0.74f -> 0.85f
+                prefs.speechRate <= 0.89f -> 0.95f
+                prefs.speechRate <= 0.99f -> 1.05f
+                else -> 0.70f
+            }
+            renderPermissions()
+        })
 
         binding.permissionsContainer.addView(makeActionRow(
             "▶️ Test Voices: Hindi · Hinglish · English",

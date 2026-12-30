@@ -463,19 +463,70 @@ object XyroNluEngine {
             return XyroIntent.WebBrowse(url) to 0.94f
         }
 
-        // 22. Research / Search (YouTube, Wikipedia, Google)
-        if (containsAny(n, "youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search")) {
-            val q = cleanQuery(n, listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "chalao", "play", "search", "karo", "kardo", "dikhao", "lagao"))
-            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.YOUTUBE) to 0.91f
+        // 22. Compound & Research / Search (YouTube, Wikipedia, Google)
+        // Handles: "open google and search python", "google kholo aur python search karo", "open youtube and play lofi"
+        val compoundEn = Regex("^(?:open|launch|go to)\\s+(google|chrome|browser|youtube|wikipedia|wiki)\\s+(?:and|then|aur|phir|fir)\\s+(?:search|find|play|research|look up|browse|google|chalao)?\\s*(?:for|about|on)?\\s*(.+)$").find(n)
+        if (compoundEn != null) {
+            val site = compoundEn.groupValues[1]
+            val q = cleanQuery(
+                compoundEn.groupValues[2],
+                listOf("for", "about", "on", "pe", "par", "me", "in", "karo", "kardo", "search", "play", "chalao", "dikhao", "batao", "google", "youtube", "wikipedia", "wiki")
+            )
+            val src = when (site) {
+                "youtube" -> ResearchSource.YOUTUBE
+                "wikipedia", "wiki" -> ResearchSource.WIKIPEDIA
+                else -> ResearchSource.GOOGLE
+            }
+            if (q.isNotEmpty()) {
+                return XyroIntent.WebResearch(q, src) to 0.95f
+            }
+        }
+
+        val compoundHi = Regex("^(google|chrome|browser|youtube|wikipedia|wiki)\\s+(?:kholo|khol|open)\\s+(?:aur|and|phir|fir|ke baad)\\s+(.+)$").find(n)
+        if (compoundHi != null) {
+            val site = compoundHi.groupValues[1]
+            val q = cleanQuery(
+                compoundHi.groupValues[2],
+                listOf("search", "research", "play", "chalao", "find", "khojo", "karo", "kardo", "dikhao", "batao", "lagao", "par", "pe", "me", "for", "about")
+            )
+            val src = when (site) {
+                "youtube" -> ResearchSource.YOUTUBE
+                "wikipedia", "wiki" -> ResearchSource.WIKIPEDIA
+                else -> ResearchSource.GOOGLE
+            }
+            if (q.isNotEmpty()) {
+                return XyroIntent.WebResearch(q, src) to 0.95f
+            }
+        }
+
+        // Standalone "open google" / "google kholo" (no search query!)
+        if (n in setOf("open google", "google kholo", "google khol", "google", "launch google")) {
+            return XyroIntent.WebBrowse("https://www.google.com") to 0.94f
+        }
+
+        if (containsAny(n, "youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "youtube and play", "youtube and search")) {
+            val q = cleanQuery(
+                n,
+                listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "youtube", "open", "launch", "and", "aur", "then", "phir", "fir", "kholo", "khol", "chalao", "play", "search", "karo", "kardo", "dikhao", "lagao", "pe", "par", "on", "for")
+            )
+            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.YOUTUBE) to 0.92f
         }
         if (containsAny(n, "wikipedia", "wiki")) {
-            val q = cleanQuery(n, listOf("wikipedia", "wiki", "on", "pe", "par", "search", "about", "ke baare me", "batao", "karo", "kardo"))
-            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.WIKIPEDIA) to 0.91f
+            val q = cleanQuery(
+                n,
+                listOf("wikipedia", "wiki", "open", "launch", "and", "aur", "kholo", "khol", "on", "pe", "par", "search", "about", "ke baare me", "batao", "karo", "kardo")
+            )
+            return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.WIKIPEDIA) to 0.92f
         }
         if (containsAny(n, "search", "research", "google", "browse", "khojo", "find", "kya hai", "who is", "what is", "how to", "kaise banaye", "ke baare me")) {
-            val q = cleanQuery(n, listOf("research", "search", "google", "browse", "khojo", "find", "for", "on", "about", "karo", "kardo", "batao", "dikhao", "pe", "par", "ke baare me", "kya hai"))
+            val q = cleanQuery(
+                n,
+                listOf("research", "search", "google", "chrome", "browser", "browse", "khojo", "find", "open", "launch", "kholo", "khol", "and", "aur", "then", "phir", "fir", "for", "on", "in", "about", "karo", "kardo", "batao", "dikhao", "pe", "par", "me", "ke baare me", "kya hai")
+            )
             val src = if (containsAny(n, "research", "what is", "who is", "kya hai", "ke baare me")) ResearchSource.WIKIPEDIA else ResearchSource.GOOGLE
-            return XyroIntent.WebResearch(q.ifEmpty { raw }, src) to 0.86f
+            if (q.isNotEmpty()) {
+                return XyroIntent.WebResearch(q, src) to 0.89f
+            }
         }
 
         // 23. Open App (English + Hinglish "whatsapp kholo", "open instagram")

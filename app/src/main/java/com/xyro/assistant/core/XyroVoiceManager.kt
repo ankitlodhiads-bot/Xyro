@@ -47,6 +47,8 @@ class XyroVoiceManager(
     private var isSpeaking = false
     private var released = false
 
+    private val noiseGate = NoiseGate(NoiseFilterLevel.fromName(XyroPrefs(appContext).noiseFilterLevel))
+
     var recognitionLocale: String = "hi-IN"
 
     init {
@@ -60,8 +62,16 @@ class XyroVoiceManager(
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     runCatching {
+                        tts?.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        val prefs = XyroPrefs(appContext)
                         tts?.language = Locale("en", "IN")
-                        tts?.setSpeechRate(1.0f)
+                        tts?.setSpeechRate(prefs.speechRate)
+                        tts?.setPitch(1.02f)
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 isSpeaking = true
@@ -127,6 +137,8 @@ class XyroVoiceManager(
         }
 
         destroyRecognizerSafe()
+        noiseGate.updateLevel(NoiseFilterLevel.fromName(XyroPrefs(appContext).noiseFilterLevel))
+        noiseGate.resetCycle()
 
         try {
             val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -139,7 +151,10 @@ class XyroVoiceManager(
                 override fun onBeginningOfSpeech() {}
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    mainHandler.post { if (!released && isListening) onRmsChanged(rmsdB) }
+                    val isSpeech = noiseGate.onRms(rmsdB)
+                    if (isSpeech) {
+                        mainHandler.post { if (!released && isListening) onRmsChanged(rmsdB) }
+                    }
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -182,18 +197,23 @@ class XyroVoiceManager(
                         XyroCrashGuard.record(appContext, "SR_RESULTS", t)
                         emptyList()
                     }
+                    val scores = runCatching {
+                        results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                    }.getOrNull()
                     val best = matches.firstOrNull()?.trim().orEmpty()
+                    val bestScore = scores?.firstOrNull()
                     if (matches.isNotEmpty()) {
                         XyroPrefs(appContext).lastHeardDebug = "[tap] ${matches.take(3).joinToString(" | ")}"
                     }
+                    val accepted = best.isNotEmpty() && noiseGate.acceptTranscript(best, bestScore)
                     mainHandler.post {
                         if (released) return@post
                         destroyRecognizerSafe()
                         onListeningChanged(false)
-                        if (best.isNotEmpty()) {
+                        if (accepted) {
                             onFinalResult(best)
                         } else {
-                            onError("Dobara boliye.", false)
+                            onError("Noise ignored — dobara saaf boliye.", false)
                         }
                     }
                 }
@@ -270,6 +290,9 @@ class XyroVoiceManager(
         }
         try {
             val prefs = XyroPrefs(appContext)
+            tts?.setSpeechRate(prefs.speechRate)
+            tts?.setPitch(1.02f)
+
             val desiredVoiceName = if (language == LanguageMode.ENGLISH) {
                 prefs.preferredTtsVoiceEn
             } else {
@@ -277,7 +300,17 @@ class XyroVoiceManager(
             }
             val matchedVoice = if (desiredVoiceName.isNotBlank()) {
                 tts?.voices?.firstOrNull { it.name == desiredVoiceName }
-            } else null
+            } else {
+                // Auto-pick the clearest offline voice for the language
+                tts?.voices.orEmpty()
+                    .filter { v ->
+                        val tag = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT).orEmpty()
+                        if (language == LanguageMode.ENGLISH) tag.startsWith("en-in") || tag.startsWith("en")
+                        else tag.startsWith("hi")
+                    }
+                    .sortedWith(compareBy<android.speech.tts.Voice> { it.isNetworkConnectionRequired }.thenByDescending { it.quality })
+                    .firstOrNull()
+            }
 
             if (matchedVoice != null) {
                 tts?.voice = matchedVoice

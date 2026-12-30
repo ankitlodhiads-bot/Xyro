@@ -65,6 +65,7 @@ class XyroWakeWordService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+    private lateinit var noiseGate: NoiseGate
     private var state: HandsFreeState = HandsFreeState.STOPPED
     private var isDestroyed = false
     private var activeWindowDeadlineMs = 0L
@@ -100,6 +101,7 @@ class XyroWakeWordService : Service() {
         device = DeviceController(this)
         executor = XyroCommandExecutor(device, db)
         bubble = XyroOverlayBubble(this)
+        noiseGate = NoiseGate(NoiseFilterLevel.fromName(prefs.noiseFilterLevel))
         ensureChannel()
         initTts()
     }
@@ -212,7 +214,15 @@ class XyroWakeWordService : Service() {
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     runCatching {
+                        tts?.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
                         tts?.language = Locale("en", "IN")
+                        tts?.setSpeechRate(prefs.speechRate)
+                        tts?.setPitch(1.02f)
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {}
                             override fun onDone(utteranceId: String?) {
@@ -240,14 +250,15 @@ class XyroWakeWordService : Service() {
         activeUtteranceId = null
         if (isDestroyed || state == HandsFreeState.PAUSED || state == HandsFreeState.STOPPED) return
         if (!prefs.assistantEnabled) return
-        if (utteranceId?.startsWith("wake_") == true && !prefs.assistantMuted) {
-            enterActiveCommandWindow()
-        } else {
-            val next = if (prefs.assistantMuted) HandsFreeState.MUTED else HandsFreeState.SLEEPING_WAKE
-            val label = if (prefs.assistantMuted) "Muted — say 'unmute Xyro'" else "Listening for \"${prefs.wakePhrase}\""
-            setState(next, label)
+        when {
+            prefs.assistantMuted -> setState(HandsFreeState.MUTED, "Muted — say 'unmute Xyro'")
+            utteranceId?.startsWith("wake_") == true || isAppInForeground -> {
+                // Continuous hands-free loop while Xyro is open — no tapping needed!
+                enterActiveCommandWindow()
+            }
+            else -> setState(HandsFreeState.SLEEPING_WAKE, "Listening for \"${prefs.wakePhrase}\"")
         }
-        scheduleRestart(300L)
+        scheduleRestart(320L)
     }
 
     private fun stopSpeakingAndListen() {
@@ -315,6 +326,8 @@ class XyroWakeWordService : Service() {
 
         destroyRecognizerSafe()
         wakeHandledThisCycle = false
+        noiseGate.updateLevel(NoiseFilterLevel.fromName(prefs.noiseFilterLevel))
+        noiseGate.resetCycle()
 
         try {
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
@@ -324,7 +337,8 @@ class XyroWakeWordService : Service() {
                 }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {
-                    if (state == HandsFreeState.AWAKE_COMMAND) {
+                    val isSpeech = noiseGate.onRms(rmsdB)
+                    if (isSpeech && (state == HandsFreeState.AWAKE_COMMAND || isAppInForeground)) {
                         listener?.onRms(rmsdB)
                     }
                 }
@@ -355,7 +369,7 @@ class XyroWakeWordService : Service() {
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 2000L
                             else -> 900L
                         }
-                        if (state == HandsFreeState.AWAKE_COMMAND && System.currentTimeMillis() > activeWindowDeadlineMs) {
+                        if (state == HandsFreeState.AWAKE_COMMAND && !isAppInForeground && System.currentTimeMillis() > activeWindowDeadlineMs) {
                             setState(
                                 if (prefs.assistantMuted) HandsFreeState.MUTED else HandsFreeState.SLEEPING_WAKE,
                                 if (prefs.assistantMuted) "Muted — say 'unmute Xyro'" else "Listening for \"${prefs.wakePhrase}\""
@@ -370,6 +384,9 @@ class XyroWakeWordService : Service() {
                     val matches = runCatching {
                         results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                     }.getOrDefault(emptyList())
+                    val scores = runCatching {
+                        results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                    }.getOrNull()
                     if (matches.isNotEmpty()) {
                         prefs.lastHeardDebug = matches.take(3).joinToString(" | ")
                     }
@@ -377,7 +394,7 @@ class XyroWakeWordService : Service() {
                     mainHandler.post {
                         destroyRecognizerSafe()
                         if (!wakeHandledThisCycle) {
-                            handleTranscripts(matches)
+                            handleTranscripts(matches, scores?.firstOrNull())
                         } else {
                             scheduleRestart(280L)
                         }
@@ -395,7 +412,9 @@ class XyroWakeWordService : Service() {
 
                     mainHandler.post {
                         if (state == HandsFreeState.AWAKE_COMMAND) {
-                            listener?.onPartial(first)
+                            if (noiseGate.hasSpeechEnergy()) {
+                                listener?.onPartial(first)
+                            }
                             return@post
                         }
                         if (state == HandsFreeState.SLEEPING_WAKE && !wakeHandledThisCycle) {
@@ -406,19 +425,16 @@ class XyroWakeWordService : Service() {
                                 return@post
                             }
                             val w = WakeWordMatcher.match(first, prefs.wakePhrase, prefs.strictWakeWord)
-                            if (w.detected) {
-                                // Only trigger immediately on partial if wake-only (let onResults finish full command phrase)
-                                if (w.remainderCommand.isBlank()) {
-                                    wakeHandledThisCycle = true
-                                    destroyRecognizerSafe()
-                                    playWakeChime()
-                                    val isHindi = prefs.recognitionLocale.startsWith("hi")
-                                    speakInternal(
-                                        if (isHindi) "Haan boliye" else "Yes, listening",
-                                        if (isHindi) LanguageMode.HINGLISH else LanguageMode.ENGLISH,
-                                        "wake_${System.currentTimeMillis()}"
-                                    )
-                                }
+                            if (w.detected && w.remainderCommand.isBlank()) {
+                                wakeHandledThisCycle = true
+                                destroyRecognizerSafe()
+                                playWakeChime()
+                                val isHindi = prefs.recognitionLocale.startsWith("hi")
+                                speakInternal(
+                                    if (isHindi) "Haan boliye" else "Yes, listening",
+                                    if (isHindi) LanguageMode.HINGLISH else LanguageMode.ENGLISH,
+                                    "wake_${System.currentTimeMillis()}"
+                                )
                             }
                         } else if (state == HandsFreeState.MUTED && !wakeHandledThisCycle) {
                             if (WakeWordMatcher.isUnmuteCommand(first)) {
@@ -456,7 +472,7 @@ class XyroWakeWordService : Service() {
         }
     }
 
-    private fun handleTranscripts(matches: List<String>) {
+    private fun handleTranscripts(matches: List<String>, topConfidence: Float?) {
         if (matches.isEmpty()) {
             scheduleRestart(320L)
             return
@@ -484,13 +500,27 @@ class XyroWakeWordService : Service() {
             }
         }
 
-        // 3. Active command window (after wake word)
-        if (state == HandsFreeState.AWAKE_COMMAND && System.currentTimeMillis() <= activeWindowDeadlineMs) {
-            mainHandler.removeCallbacks(sleepTimeoutRunnable)
+        // 3. Direct in-app listening OR post wake-word active window!
+        //    Apply NoiseGate so wind/fan noise & tiny background hum are silently ignored.
+        val directActive = isAppInForeground || (state == HandsFreeState.AWAKE_COMMAND && System.currentTimeMillis() <= activeWindowDeadlineMs)
+        if (directActive) {
             val best = matches.first().trim()
+            if (!noiseGate.acceptTranscript(best, topConfidence)) {
+                scheduleRestart(260L)
+                return
+            }
+            mainHandler.removeCallbacks(sleepTimeoutRunnable)
             val wakeCheck = WakeWordMatcher.match(best, prefs.wakePhrase, prefs.strictWakeWord)
             val command = if (wakeCheck.detected && wakeCheck.remainderCommand.isNotBlank()) {
                 wakeCheck.remainderCommand
+            } else if (wakeCheck.detected && wakeCheck.remainderCommand.isBlank()) {
+                val isHindi = prefs.recognitionLocale.startsWith("hi")
+                speakInternal(
+                    if (isHindi) "Haan boliye" else "Yes, listening",
+                    if (isHindi) LanguageMode.HINGLISH else LanguageMode.ENGLISH,
+                    "wake_${System.currentTimeMillis()}"
+                )
+                return
             } else {
                 best
             }
@@ -498,7 +528,7 @@ class XyroWakeWordService : Service() {
             return
         }
 
-        // 4. Scan all N-best hypotheses for wake word (big boost to Hindi/Hinglish recall!)
+        // 4. Background mode: require wake word ("Hey Xyro") so ambient chatter doesn't fire commands
         for (candidate in matches) {
             val match = WakeWordMatcher.match(candidate, prefs.wakePhrase, prefs.strictWakeWord)
             if (match.detected) {
@@ -582,8 +612,27 @@ class XyroWakeWordService : Service() {
         val timeoutMs = (2400L + text.length * 95L).coerceAtMost(12000L)
         mainHandler.postDelayed(ttsWatchdogRunnable, timeoutMs)
         try {
-            val avail = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
-            tts?.language = if (avail >= TextToSpeech.LANG_AVAILABLE) locale else Locale("en", "IN")
+            tts?.setSpeechRate(prefs.speechRate)
+            tts?.setPitch(1.02f)
+            val desiredVoiceName = if (language == LanguageMode.ENGLISH) prefs.preferredTtsVoiceEn else prefs.preferredTtsVoiceHi
+            val bestVoice = if (desiredVoiceName.isNotBlank()) {
+                tts?.voices?.firstOrNull { it.name == desiredVoiceName }
+            } else {
+                tts?.voices.orEmpty()
+                    .filter { v ->
+                        val tag = v.locale?.toLanguageTag()?.lowercase(Locale.ROOT).orEmpty()
+                        if (language == LanguageMode.ENGLISH) tag.startsWith("en-in") || tag.startsWith("en")
+                        else tag.startsWith("hi")
+                    }
+                    .sortedWith(compareBy<android.speech.tts.Voice> { it.isNetworkConnectionRequired }.thenByDescending { it.quality })
+                    .firstOrNull()
+            }
+            if (bestVoice != null) {
+                tts?.voice = bestVoice
+            } else {
+                val avail = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                tts?.language = if (avail >= TextToSpeech.LANG_AVAILABLE) locale else Locale("en", "IN")
+            }
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         } catch (t: Throwable) {
             XyroCrashGuard.record(this, "WAKE_TTS_SPEAK", t)
@@ -721,6 +770,9 @@ class XyroWakeWordService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        var isAppInForeground: Boolean = false
 
         @Volatile
         var currentState: HandsFreeState = HandsFreeState.STOPPED

@@ -114,4 +114,25 @@ class XyroNluEngineTest {
         val timer = XyroNluEngine.parse("5 minute ka timer lagao")
         assertEquals(XyroIntent.SetTimer(300, "Xyro Timer"), timer.intent)
     }
+
+    @Test
+    fun `compound open and search strips open and and accurately`() {
+        val g1 = XyroNluEngine.parse("open google and search python")
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), g1.intent)
+
+        val g2 = XyroNluEngine.parse("google kholo aur python search karo")
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), g2.intent)
+
+        val g3 = XyroNluEngine.parse("open chrome and search weather today")
+        assertEquals(XyroIntent.WebResearch("weather today", ResearchSource.GOOGLE), g3.intent)
+
+        val yt2 = XyroNluEngine.parse("open youtube and play lofi beats")
+        assertEquals(XyroIntent.WebResearch("lofi beats", ResearchSource.YOUTUBE), yt2.intent)
+
+        val wk = XyroNluEngine.parse("open wikipedia and search einstein")
+        assertEquals(XyroIntent.WebResearch("einstein", ResearchSource.WIKIPEDIA), wk.intent)
+
+        val justGoogle = XyroNluEngine.parse("open google")
+        assertEquals(XyroIntent.WebBrowse("https://www.google.com"), justGoogle.intent)
+    }
 }
