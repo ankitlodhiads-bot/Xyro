@@ -135,4 +135,45 @@ class XyroNluEngineTest {
         val justGoogle = XyroNluEngine.parse("open google")
         assertEquals(XyroIntent.WebBrowse("https://www.google.com"), justGoogle.intent)
     }
+
+    @Test
+    fun `reels shorts comments share and auto skip ads intents`() {
+        assertEquals(XyroIntent.ReelNext, XyroNluEngine.parse("next").intent)
+        assertEquals(XyroIntent.ReelNext, XyroNluEngine.parse("up").intent)
+        assertEquals(XyroIntent.ReelNext, XyroNluEngine.parse("agla reel").intent)
+        assertEquals(XyroIntent.ReelNext, XyroNluEngine.parse("अगला रील").intent)
+
+        assertEquals(XyroIntent.ReelPrevious, XyroNluEngine.parse("previous").intent)
+        assertEquals(XyroIntent.ReelPrevious, XyroNluEngine.parse("pichla reel").intent)
+
+        assertEquals(XyroIntent.ReelComment(open = true), XyroNluEngine.parse("open comment").intent)
+        assertEquals(XyroIntent.ReelComment(open = true), XyroNluEngine.parse("comment dikhao").intent)
+        assertEquals(XyroIntent.ReelComment(open = false), XyroNluEngine.parse("close comment").intent)
+        assertEquals(XyroIntent.ReelComment(open = false), XyroNluEngine.parse("comment band karo").intent)
+
+        assertEquals(XyroIntent.ReelLike, XyroNluEngine.parse("like karo").intent)
+        assertEquals(XyroIntent.ReelLike, XyroNluEngine.parse("like").intent)
+
+        assertEquals(XyroIntent.ReelShare("whatsapp"), XyroNluEngine.parse("share to whatsapp").intent)
+        assertEquals(XyroIntent.ReelShare("whatsapp"), XyroNluEngine.parse("whatsapp pe share karo").intent)
+        assertEquals(XyroIntent.ReelShare(null), XyroNluEngine.parse("share karo").intent)
+
+        assertEquals(XyroIntent.ReelSave, XyroNluEngine.parse("save reel").intent)
+        assertEquals(XyroIntent.ReelFollow, XyroNluEngine.parse("follow karo").intent)
+        assertEquals(XyroIntent.ReelFollow, XyroNluEngine.parse("subscribe").intent)
+        assertEquals(XyroIntent.MediaPlayPause, XyroNluEngine.parse("pause").intent)
+        assertEquals(XyroIntent.MediaPlayPause, XyroNluEngine.parse("play video").intent)
+
+        assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("skip ad").intent)
+        assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("ad skip karo").intent)
+        assertEquals(XyroIntent.SkipAdNow, XyroNluEngine.parse("विज्ञापन छोड़ें").intent)
+        assertEquals(XyroIntent.SetAutoSkipAds(true), XyroNluEngine.parse("auto skip on").intent)
+        assertEquals(XyroIntent.SetAutoSkipAds(false), XyroNluEngine.parse("auto skip off").intent)
+        assertEquals(XyroIntent.SetAutoSkipAds(false), XyroNluEngine.parse("ad skip band karo").intent)
+
+        // Ensure compound YouTube query is not hijacked by bare "chalao"
+        val yt = XyroNluEngine.parse("YouTube pe lofi chalao")
+        assertTrue(yt.intent is XyroIntent.WebResearch)
+        assertEquals(ResearchSource.YOUTUBE, (yt.intent as XyroIntent.WebResearch).source)
+    }
 }

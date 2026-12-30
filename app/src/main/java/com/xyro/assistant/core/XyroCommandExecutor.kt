@@ -22,7 +22,8 @@ import java.util.Locale
  */
 class XyroCommandExecutor(
     private val device: DeviceController,
-    private val db: XyroDatabaseHelper
+    private val db: XyroDatabaseHelper,
+    private val prefs: XyroPrefs? = null
 ) {
 
     fun execute(rawInput: String): Pair<ParsedCommand, ExecutionResult> {
@@ -443,6 +444,112 @@ class XyroCommandExecutor(
                 category = "UNMUTE",
                 actionHint = "UNMUTE_ASSISTANT"
             )
+
+            XyroIntent.ReelNext -> runAccessibility(hi) {
+                val ok = it.nextReel()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Agla reel" else "Next") else (if (hi) "Swipe nahi ho saka." else "Could not swipe next."),
+                    category = "REELS"
+                )
+            }
+
+            XyroIntent.ReelPrevious -> runAccessibility(hi) {
+                val ok = it.previousReel()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Pichla reel" else "Previous") else (if (hi) "Peeche swipe nahi ho saka." else "Could not swipe previous."),
+                    category = "REELS"
+                )
+            }
+
+            XyroIntent.ReelLike -> runAccessibility(hi) {
+                val ok = it.likeCurrentReel()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Like kar diya" else "Liked") else (if (hi) "Like button nahi mila." else "Could not like this."),
+                    category = "REELS"
+                )
+            }
+
+            is XyroIntent.ReelComment -> runAccessibility(hi) {
+                val ok = if (intent.open) it.openComments() else it.closeComments()
+                val msg = if (intent.open) {
+                    if (ok) (if (hi) "Comments khol diye" else "Comments") else (if (hi) "Comment button nahi mila." else "Comment button not found.")
+                } else {
+                    if (ok) (if (hi) "Comments band" else "Comments closed") else (if (hi) "Back nahi ho saka." else "Could not close comments.")
+                }
+                ExecutionResult(ok, msg, category = "REELS")
+            }
+
+            is XyroIntent.ReelShare -> runAccessibility(hi) {
+                val ok = it.shareCurrentReel(intent.targetApp)
+                val dest = intent.targetApp?.replaceFirstChar { c -> c.titlecase(Locale.ROOT) }
+                val msg = when {
+                    !ok -> if (hi) "Share button nahi mila." else "Share button not found."
+                    dest != null -> if (hi) "$dest par share khol diya" else "Sharing to $dest"
+                    else -> if (hi) "Share khol diya" else "Share menu opened"
+                }
+                ExecutionResult(ok, msg, category = "REELS")
+            }
+
+            XyroIntent.ReelSave -> runAccessibility(hi) {
+                val ok = it.saveCurrentReel()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Save kar diya" else "Saved") else (if (hi) "Save button nahi mila." else "Save button not found."),
+                    category = "REELS"
+                )
+            }
+
+            XyroIntent.ReelFollow -> runAccessibility(hi) {
+                val ok = it.followOrSubscribe()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Follow kar diya" else "Followed") else (if (hi) "Follow/Subscribe button nahi mila." else "Follow button not found."),
+                    category = "REELS"
+                )
+            }
+
+            XyroIntent.MediaPlayPause -> runAccessibility(hi) {
+                val ok = it.playPauseMedia()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Done" else "Done") else (if (hi) "Play/Pause nahi ho saka." else "Could not toggle playback."),
+                    category = "REELS"
+                )
+            }
+
+            XyroIntent.SkipAdNow -> runAccessibility(hi) {
+                val ok = it.skipAdNow()
+                ExecutionResult(
+                    ok,
+                    if (ok) (if (hi) "Ad skip kar diya" else "Ad skipped") else (if (hi) "Abhi koi skip karne wala ad nahi mila." else "No skippable ad found right now."),
+                    category = "ADS"
+                )
+            }
+
+            is XyroIntent.SetAutoSkipAds -> {
+                prefs?.autoSkipAds = intent.enabled
+                val accOn = XyroAccessibilityService.isEnabled()
+                val msg = if (intent.enabled) {
+                    if (accOn) {
+                        if (hi) "Auto-skip ads ON! YouTube, Instagram aur Facebook par ads skip honge."
+                        else "Auto-skip ads enabled for YouTube, Instagram, and Facebook."
+                    } else {
+                        if (hi) "Auto-skip ON kar diya. Ads skip karne ke liye Accessibility Service enable karein."
+                        else "Auto-skip enabled. Turn on Xyro Accessibility Service to skip ads automatically."
+                    }
+                } else {
+                    if (hi) "Auto-skip ads band kar diya hai." else "Auto-skip ads turned off."
+                }
+                ExecutionResult(
+                    true,
+                    msg,
+                    category = "ADS",
+                    actionHint = if (intent.enabled && !accOn) "ACCESSIBILITY" else null
+                )
+            }
 
             XyroIntent.Greeting -> ExecutionResult(
                 true,

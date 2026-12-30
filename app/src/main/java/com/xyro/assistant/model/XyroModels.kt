@@ -107,6 +107,19 @@ sealed class XyroIntent {
     data object ShowBattery : XyroIntent()
     data object MuteAssistant : XyroIntent()
     data object UnmuteAssistant : XyroIntent()
+
+    // Reels / Shorts / Feed Controls & Auto-Skip Ads
+    data object ReelNext : XyroIntent()
+    data object ReelPrevious : XyroIntent()
+    data object ReelLike : XyroIntent()
+    data class ReelComment(val open: Boolean = true) : XyroIntent()
+    data class ReelShare(val targetApp: String? = null) : XyroIntent()
+    data object ReelSave : XyroIntent()
+    data object ReelFollow : XyroIntent()
+    data object MediaPlayPause : XyroIntent()
+    data object SkipAdNow : XyroIntent()
+    data class SetAutoSkipAds(val enabled: Boolean) : XyroIntent()
+
     data object Greeting : XyroIntent()
     data object Help : XyroIntent()
     data class Unknown(val rawText: String) : XyroIntent()

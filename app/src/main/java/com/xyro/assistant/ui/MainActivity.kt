@@ -168,7 +168,7 @@ class MainActivity : AppCompatActivity() {
         prefs = XyroPrefs(this)
         db = XyroDatabaseHelper(this)
         device = DeviceController(this)
-        executor = XyroCommandExecutor(device, db)
+        executor = XyroCommandExecutor(device, db, prefs)
         voicePacks = VoicePackManager(this)
 
         // Ensure valid avatar ID if upgrading from v1.1
@@ -402,7 +402,12 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 XyroWakeWordService.start(this)
-                Toast.makeText(this, "Hands-free ON • Say \"Hey Xyro\"", Toast.LENGTH_SHORT).show()
+                val msg = if (prefs.continuousNoWake) {
+                    "Xyro Direct Listening ON — no wake word needed!"
+                } else {
+                    "Hands-free ON • Say \"${prefs.wakePhrase}\" once"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -438,11 +443,11 @@ class MainActivity : AppCompatActivity() {
     private fun updateHandsFreeUi(state: HandsFreeState, @Suppress("UNUSED_PARAMETER") statusText: String) {
         when (state) {
             HandsFreeState.SLEEPING_WAKE -> {
-                binding.btnHandsFreeToggle.text = "Wake: ON"
+                binding.btnHandsFreeToggle.text = if (prefs.continuousNoWake) "Direct: ON" else "Wake: Once"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_emerald))
             }
             HandsFreeState.AWAKE_COMMAND -> {
-                binding.btnHandsFreeToggle.text = "AWAKE"
+                binding.btnHandsFreeToggle.text = "LIVE"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_cyan))
             }
             HandsFreeState.SPEAKING -> {
@@ -450,7 +455,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
             }
             HandsFreeState.MUTED -> {
-                binding.btnHandsFreeToggle.text = "Wake: Muted"
+                binding.btnHandsFreeToggle.text = "Muted"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_rose))
             }
             HandsFreeState.PAUSED -> {
@@ -458,7 +463,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_amber))
             }
             HandsFreeState.STOPPED -> {
-                binding.btnHandsFreeToggle.text = "Wake: OFF"
+                binding.btnHandsFreeToggle.text = "Mic: OFF"
                 binding.btnHandsFreeToggle.setTextColor(ContextCompat.getColor(this, R.color.xyro_cyan))
             }
         }
@@ -503,7 +508,11 @@ class MainActivity : AppCompatActivity() {
             GlowState.SPEAKING -> Penta("Bol raha hai...", "#FACC15", R.drawable.glow_speaking, R.drawable.rim_speaking, WaveMode.SPEAKING_YELLOW)
             GlowState.MUTED -> Penta("Muted", "#F43F5E", R.drawable.glow_muted, R.drawable.rim_muted, WaveMode.MUTED)
             GlowState.IDLE -> {
-                val lbl = if (XyroWakeWordService.isRunning) "ON • Hey Xyro" else "Tap to speak"
+                val lbl = when {
+                    XyroWakeWordService.isRunning && prefs.continuousNoWake -> "ON • Direct Listening"
+                    XyroWakeWordService.isRunning -> "ON • Say Hey Xyro once"
+                    else -> "Tap to speak"
+                }
                 Penta(lbl, "#60A5FA", R.drawable.glow_idle, R.drawable.rim_idle, WaveMode.IDLE)
             }
         }
@@ -623,7 +632,7 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             XyroWakeWordService.pauseTemporarily(this)
-            mainHandler.postDelayed({ voice.startListening() }, 180L)
+            mainHandler.postDelayed({ voice.startListening() }, 80L)
         }
 
         binding.btnSendCommand.setOnClickListener { submitTypedCommand() }
@@ -1000,20 +1009,47 @@ class MainActivity : AppCompatActivity() {
         binding.permissionsContainer.addView(makePermRow("Do Not Disturb Control", dndOk) {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         })
-        binding.permissionsContainer.addView(makePermRow("Accessibility Service (Scroll / Tap / Close App)", accOk) {
+        binding.permissionsContainer.addView(makePermRow("Accessibility Service (Reels / Scroll / Auto-Skip Ads)", accOk) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
 
         binding.permissionsContainer.addView(makeActionRow(
+            "⚡ Continuous Mode (No Wake Word): ${if (prefs.continuousNoWake) "ON" else "OFF (Wake Once)"}",
+            if (prefs.continuousNoWake) "Once ON, speak directly over any app — no repeated 'Hey Xyro' needed" else "Say 'Hey Xyro' once per session, then speak commands directly"
+        ) {
+            prefs.continuousNoWake = !prefs.continuousNoWake
+            XyroWakeWordService.refreshUi(this)
+            renderPermissions()
+            refreshVisualState()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "🔕 Silent Mic Restarts (No Tug-Tug Beep): ${if (prefs.silentMicRestarts) "ON" else "OFF"}",
+            "Mutes system beep only during mic restart (video/music audio stays ON)"
+        ) {
+            prefs.silentMicRestarts = !prefs.silentMicRestarts
+            renderPermissions()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
+            "⏭️ Auto-Skip Ads (YouTube / IG / FB): ${if (prefs.autoSkipAds) "ON" else "OFF"}",
+            "Skips 'Skip Ad' buttons & Sponsored Reels automatically via Accessibility"
+        ) {
+            prefs.autoSkipAds = !prefs.autoSkipAds
+            renderPermissions()
+        })
+
+        binding.permissionsContainer.addView(makeActionRow(
             "🎙️ Wake Phrase: \"${prefs.wakePhrase}\"",
-            "Tap to customize (supports 'zero'/'ziro'/'ज़ायरो' variants)"
+            "Only used if Continuous Mode is turned OFF (first-time wake)"
         ) { promptWakePhrase() })
 
         binding.permissionsContainer.addView(makeActionRow(
-            "💬 Floating Bubble: ${if (prefs.overlayBubbleEnabled) "ON" else "OFF"}",
-            "Shows live 'Sun raha hai / Bol raha hai / Muted' pill over other apps"
+            "💬 Glowing Floating Bubble: ${if (prefs.overlayBubbleEnabled) "ON" else "OFF"}",
+            "BLUE glow = listening • YELLOW glow = speaking • Long-press to Mute"
         ) {
             prefs.overlayBubbleEnabled = !prefs.overlayBubbleEnabled
+            XyroWakeWordService.refreshUi(this)
             renderPermissions()
         })
 
@@ -1226,13 +1262,16 @@ class MainActivity : AppCompatActivity() {
     private fun renderGuide() {
         binding.guideContainer.removeAllViews()
         val items = listOf(
-            "Mute / Unmute" to "\"mute xyro\" · \"xyro mute\" · \"unmute xyro\" · \"xyro suno\"",
-            "Hands-Free Wake" to "\"Hey Xyro light chalu kar do\" · \"Suno Xyro\" · \"सुनो ज़ायरो\"",
+            "Reels & Shorts" to "\"next\" · \"up\" · \"agla reel\" · \"previous\" · \"pichla reel\" · \"like karo\" · \"save reel\" · \"follow karo\" · \"pause\" / \"play\"",
+            "Comments & Share" to "\"open comment\" · \"comment dikhao\" · \"close comment\" · \"share to whatsapp\" · \"whatsapp pe share karo\"",
+            "Auto-Skip Ads" to "\"skip ad\" · \"ad skip karo\" · \"auto skip on\" · \"auto skip off\" (YouTube, Instagram, Facebook)",
+            "Mute / Unmute" to "\"mute xyro\" · \"xyro mute\" · \"unmute xyro\" · \"xyro suno\" (or long-press floating bubble)",
+            "Direct Listening" to "Once ON, speak directly over any app — no repeated wake word needed! (Optional Wake-Once in Setup)",
             "Torch / Light" to "\"light chalu kar do\" · \"टॉर्च बंद करो\" · \"flashlight on\"",
             "Volume & Brightness" to "\"awaaz badhao\" · \"volume 50%\" · \"brightness kam karo\"",
             "Apps & Scroll" to "\"YouTube kholo\" · \"niche scroll karo\" · \"tap Send\" · \"home jao\"",
             "Calls & Planner" to "\"Mummy ko call karo\" · \"add habit Yoga\" · \"kal 9 baje meeting\"",
-            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"Python kya hai\" · \"YouTube pe lofi chalao\""
+            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"Python kya hai\" · \"open google and search python\""
         )
         for ((cat, examples) in items) {
             binding.guideContainer.addView(makeCardLayout().apply {

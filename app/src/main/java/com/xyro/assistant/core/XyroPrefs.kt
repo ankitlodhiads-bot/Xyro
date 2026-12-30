@@ -61,6 +61,21 @@ class XyroPrefs(context: Context) {
         get() = prefs.getString(KEY_NOISE_FILTER, NoiseFilterLevel.MEDIUM.name) ?: NoiseFilterLevel.MEDIUM.name
         set(value) = prefs.edit().putString(KEY_NOISE_FILTER, value).apply()
 
+    // When true (default), turning Xyro ON listens continuously with NO repeated wake word!
+    var continuousNoWake: Boolean
+        get() = prefs.getBoolean(KEY_CONTINUOUS_NO_WAKE, true)
+        set(value) = prefs.edit().putBoolean(KEY_CONTINUOUS_NO_WAKE, value).apply()
+
+    // Temporarily mutes system beep stream only during SpeechRecognizer restart to stop "tug-tug" noise
+    var silentMicRestarts: Boolean
+        get() = prefs.getBoolean(KEY_SILENT_MIC_RESTARTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SILENT_MIC_RESTARTS, value).apply()
+
+    // Auto-skip ads on YouTube, Instagram, and Facebook via AccessibilityService
+    var autoSkipAds: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SKIP_ADS, value).apply()
+
     var lastHeardDebug: String
         get() = prefs.getString(KEY_LAST_HEARD, "Waiting for speech...") ?: "Waiting for speech..."
         set(value) = prefs.edit().putString(KEY_LAST_HEARD, value).apply()
@@ -82,6 +97,9 @@ class XyroPrefs(context: Context) {
         private const val KEY_TTS_VOICE_EN = "tts_voice_en"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_NOISE_FILTER = "noise_filter_level"
+        private const val KEY_CONTINUOUS_NO_WAKE = "continuous_no_wake"
+        private const val KEY_SILENT_MIC_RESTARTS = "silent_mic_restarts"
+        private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads"
         private const val KEY_AVATAR = "selected_avatar"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
         private const val KEY_LAST_HEARD = "last_heard_debug"

@@ -176,7 +176,35 @@ object XyroNluEngine {
         "क्लिक" to "click",
         "टैप" to "tap",
         "ओपन" to "open",
-        "क्लोज" to "close"
+        "क्लोज" to "close",
+        "विज्ञापन छोड़ें" to "skip ad",
+        "विज्ञापन" to "ad",
+        "स्किप" to "skip",
+        "कमेंट्स" to "comments",
+        "कमेंट" to "comment",
+        "रील्स" to "reels",
+        "रील" to "reel",
+        "शॉर्ट्स" to "shorts",
+        "अगला" to "agla",
+        "अगली" to "agli",
+        "पिछला" to "pichla",
+        "पिछली" to "pichli",
+        "लाइक" to "like",
+        "शेयर" to "share",
+        "सेव" to "save",
+        "बुकमार्क" to "bookmark",
+        "फ़ॉलो" to "follow",
+        "फॉलो" to "follow",
+        "सब्सक्राइब" to "subscribe",
+        "नेक्स्ट" to "next",
+        "प्रीवियस" to "previous",
+        "पॉज़" to "pause",
+        "रोको" to "ruko",
+        "रुको" to "ruko",
+        "प्ले" to "play",
+        "चलाओ" to "chalao",
+        "हटाओ" to "hatao",
+        "छोड़ो" to "chhodo"
     )
 
     private val hinglishMarkers = setOf(
@@ -186,7 +214,8 @@ object XyroNluEngine {
         "laga", "bhejo", "jodo", "niche", "upar", "peeche", "aaj", "kal", "subah",
         "shaam", "raat", "baje", "awaaz", "awaz", "batti", "roshni", "rasta",
         "mera", "meri", "mere", "yaar", "bhai", "suno", "zara", "dijiye", "chahiye",
-        "dabao", "kya", "hai", "baare", "jao", "chalo", "namaste", "shukriya", "dhanyavad"
+        "dabao", "kya", "hai", "baare", "jao", "chalo", "namaste", "shukriya", "dhanyavad",
+        "agla", "agli", "pichla", "pichli", "ruko", "roko", "hatao", "chhodo", "chalao"
     )
 
     private val devanagariRegex = Regex("[\\u0900-\\u097F]")
@@ -286,6 +315,63 @@ object XyroNluEngine {
         // 2. Help / capabilities
         if (n in setOf("help", "madad", "commands", "what can you do", "kya kar sakte ho", "kya kar sakti ho", "features")) {
             return XyroIntent.Help to 0.95f
+        }
+
+        // 2b. Auto-Skip Ads & manual Skip Ad (YouTube, Instagram, Facebook)
+        if (containsAny(n, "auto skip on", "auto skip ad on", "auto skip ads on", "autoskip on", "auto skip chalu", "ad skip chalu", "auto skip enable")) {
+            return XyroIntent.SetAutoSkipAds(true) to 0.97f
+        }
+        if (containsAny(n, "auto skip off", "auto skip ad off", "auto skip ads off", "autoskip off", "auto skip band", "ad skip band", "auto skip disable")) {
+            return XyroIntent.SetAutoSkipAds(false) to 0.97f
+        }
+        if (n == "skip" || containsAny(n, "skip ad", "skip ads", "ad skip", "add skip", "skip add", "skip this ad", "ad hatao", "ad chhodo")) {
+            return XyroIntent.SkipAdNow to 0.96f
+        }
+
+        // 2c. Reels / Shorts / Feed Voice Controls (placed before OpenApp so "open comment" doesn't try to launch an app)
+        if (containsAny(n, "close comment", "close comments", "hide comment", "hide comments", "comment band", "comments band")) {
+            return XyroIntent.ReelComment(open = false) to 0.96f
+        }
+        if (n in setOf("comment", "comments", "comment section") ||
+            containsAny(n, "open comment", "open comments", "show comment", "show comments", "comment dikhao", "comments dikhao", "comment kholo", "comments kholo", "read comment", "read comments")
+        ) {
+            return XyroIntent.ReelComment(open = true) to 0.96f
+        }
+        if (containsAny(n, "share to whatsapp", "share on whatsapp", "whatsapp pe share", "whatsapp par share", "whatsapp pe bhejo", "whatsapp par bhejo", "send to whatsapp", "send on whatsapp")) {
+            return XyroIntent.ReelShare("whatsapp") to 0.97f
+        }
+        val shareTargetMatch = Regex("^(?:share|send)(?:\\s+(?:this|reel|video|short))?\\s+(?:to|on|pe|par)\\s+(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|x|gmail|email|messages|sms|copy link|copy)$").find(n)
+            ?: Regex("^(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|gmail)\\s+(?:pe|par)\\s+(?:share|bhejo)(?:\\s+(?:karo|kardo))?$").find(n)
+        if (shareTargetMatch != null) {
+            val rawTarget = shareTargetMatch.groupValues[1].trim()
+            val normalizedTarget = when (rawTarget) {
+                "insta" -> "instagram"
+                "fb" -> "facebook"
+                "email" -> "gmail"
+                else -> rawTarget
+            }
+            return XyroIntent.ReelShare(normalizedTarget) to 0.95f
+        }
+        if (n in setOf("share", "share karo", "share kardo", "share kar", "share reel", "share this", "share video", "share this reel", "share this video", "share short", "share post")) {
+            return XyroIntent.ReelShare(null) to 0.94f
+        }
+        if (n in setOf("like", "like karo", "like kardo", "like kar", "like this", "like reel", "like this reel", "like video", "like this video", "like short", "heart", "heart it", "double tap", "double tap like")) {
+            return XyroIntent.ReelLike to 0.95f
+        }
+        if (n in setOf("save", "save karo", "save kardo", "save reel", "save this reel", "save video", "save this video", "bookmark", "bookmark karo", "bookmark this")) {
+            return XyroIntent.ReelSave to 0.94f
+        }
+        if (n in setOf("follow", "follow karo", "follow kardo", "follow him", "follow her", "follow this", "subscribe", "subscribe karo", "subscribe kardo", "subscribe channel")) {
+            return XyroIntent.ReelFollow to 0.94f
+        }
+        if (n in setOf("next", "up", "next reel", "next reels", "next short", "next shorts", "next video", "next one", "agla", "agla reel", "agla video", "agla short", "agli reel", "agli video", "aage badhao")) {
+            return XyroIntent.ReelNext to 0.96f
+        }
+        if (n in setOf("previous", "prev", "previous reel", "prev reel", "previous short", "previous video", "last reel", "last video", "pichla", "pichla reel", "pichla video", "pichli reel", "pichli video")) {
+            return XyroIntent.ReelPrevious to 0.96f
+        }
+        if (n in setOf("pause", "pause video", "pause reel", "pause karo", "pause kardo", "ruko", "roko", "play", "play video", "play reel", "resume", "resume video", "resume reel", "video chalao", "reel chalao", "chalao", "unpause")) {
+            return XyroIntent.MediaPlayPause to 0.94f
         }
 
         // 3. Torch / Flashlight (highest user priority example: "light chalu kar do")
