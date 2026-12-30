@@ -204,7 +204,13 @@ object XyroNluEngine {
         "प्ले" to "play",
         "चलाओ" to "chalao",
         "हटाओ" to "hatao",
-        "छोड़ो" to "chhodo"
+        "छोड़ो" to "chhodo",
+        "और" to "and",
+        "एंड" to "and",
+        "तथा" to "and",
+        "फिर" to "then",
+        "करके" to "aur",
+        "प्लीज" to "please"
     )
 
     private val hinglishMarkers = setOf(
@@ -261,8 +267,10 @@ object XyroNluEngine {
                 text = text.replace(hi, " $en ")
             }
         }
-        // Normalize common punctuation & wake word prefixes
-        text = text.replace(Regex("[,!?।]+"), " ")
+        // Normalize ampersand, punctuation & stray dots (preserve dots inside domains/numbers like google.com or 7.5)
+        text = text.replace("&", " and ")
+            .replace(Regex("[,!?;:।–—]+"), " ")
+            .replace(Regex("(?<![a-z0-9])\\.|\\.(?![a-z0-9])"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         text = text.replace(Regex("^(hey|hi|ok|hello|suno|please|plz|zara|xyro|xyra|jiro)\\s+"), "")
@@ -539,8 +547,9 @@ object XyroNluEngine {
             return XyroIntent.MapAction(dest.ifEmpty { "current location" }, isNav) to 0.91f
         }
 
-        // 21. Direct URL browsing
-        val urlMatch = urlRegex.find(raw)
+        // 21. Direct URL browsing (skip if user ALSO asked to search/play, e.g. "open google.com and search python")
+        val hasSearchVerb = containsAnyWord(tokens, "search", "find", "research", "khojo", "play", "chalao")
+        val urlMatch = if (!hasSearchVerb) urlRegex.find(raw) else null
         if (urlMatch != null) {
             var url = urlMatch.value
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -550,38 +559,40 @@ object XyroNluEngine {
         }
 
         // 22. Compound & Research / Search (YouTube, Wikipedia, Google)
-        // Handles: "open google and search python", "google kholo aur python search karo", "open youtube and play lofi"
-        val compoundEn = Regex("^(?:open|launch|go to)\\s+(google|chrome|browser|youtube|wikipedia|wiki)\\s+(?:and|then|aur|phir|fir)\\s+(?:search|find|play|research|look up|browse|google|chalao)?\\s*(?:for|about|on)?\\s*(.+)$").find(n)
+        // Handles: "open google and search python", "open google end search python", "ओपन गूगल और सर्च पाइथन", "google kholo aur python search karo"
+        val searchStopWords = listOf(
+            "research", "search", "google", "google.com", "chrome", "browser", "browse", "wikipedia", "wiki", "youtube",
+            "khojo", "find", "look up", "open", "launch", "go to", "kholo", "khol", "play", "chalao", "lagao",
+            "and", "end", "an", "aur", "then", "phir", "fir", "or", "और", "एंड", "फिर", "तथा",
+            "please", "plz", "zara", "do", "just", "for", "about", "on", "in", "to", "par", "pe", "me", "mein", "karo", "kardo", "batao", "dikhao",
+            "ke baare me", "kya hai"
+        )
+
+        val compoundEn = Regex("^(?:(?:open|launch|go to)\\s+)?(google|google\\.com|chrome|browser|youtube|wikipedia|wiki)\\s+(?:par\\s+|pe\\s+|me\\s+)?(?:and|end|an|then|aur|phir|fir)\\s+(?:(?:please|plz|just|do|open|go to)\\s+)*(?:search|find|play|research|look up|browse|google|chalao)?\\s*(?:for|about|on|pe|par)?\\s*(.+)$").find(n)
         if (compoundEn != null) {
             val site = compoundEn.groupValues[1]
-            val q = cleanQuery(
-                compoundEn.groupValues[2],
-                listOf("for", "about", "on", "pe", "par", "me", "in", "karo", "kardo", "search", "play", "chalao", "dikhao", "batao", "google", "youtube", "wikipedia", "wiki")
-            )
+            val q = scrubSearchQuery(compoundEn.groupValues[2], searchStopWords)
             val src = when (site) {
                 "youtube" -> ResearchSource.YOUTUBE
                 "wikipedia", "wiki" -> ResearchSource.WIKIPEDIA
                 else -> ResearchSource.GOOGLE
             }
             if (q.isNotEmpty()) {
-                return XyroIntent.WebResearch(q, src) to 0.95f
+                return XyroIntent.WebResearch(q, src) to 0.96f
             }
         }
 
-        val compoundHi = Regex("^(google|chrome|browser|youtube|wikipedia|wiki)\\s+(?:kholo|khol|open)\\s+(?:aur|and|phir|fir|ke baad)\\s+(.+)$").find(n)
+        val compoundHi = Regex("^(google|google\\.com|chrome|browser|youtube|wikipedia|wiki)\\s+(?:kholo|khol|open|par|pe)\\s+(?:(?:and|end|an|aur|phir|fir|ke baad)\\s+)?(.+)$").find(n)
         if (compoundHi != null) {
             val site = compoundHi.groupValues[1]
-            val q = cleanQuery(
-                compoundHi.groupValues[2],
-                listOf("search", "research", "play", "chalao", "find", "khojo", "karo", "kardo", "dikhao", "batao", "lagao", "par", "pe", "me", "for", "about")
-            )
+            val q = scrubSearchQuery(compoundHi.groupValues[2], searchStopWords)
             val src = when (site) {
                 "youtube" -> ResearchSource.YOUTUBE
                 "wikipedia", "wiki" -> ResearchSource.WIKIPEDIA
                 else -> ResearchSource.GOOGLE
             }
             if (q.isNotEmpty()) {
-                return XyroIntent.WebResearch(q, src) to 0.95f
+                return XyroIntent.WebResearch(q, src) to 0.96f
             }
         }
 
@@ -591,24 +602,15 @@ object XyroNluEngine {
         }
 
         if (containsAny(n, "youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "youtube and play", "youtube and search")) {
-            val q = cleanQuery(
-                n,
-                listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search", "youtube", "open", "launch", "and", "aur", "then", "phir", "fir", "kholo", "khol", "chalao", "play", "search", "karo", "kardo", "dikhao", "lagao", "pe", "par", "on", "for")
-            )
+            val q = scrubSearchQuery(n, searchStopWords + listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search"))
             return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.YOUTUBE) to 0.92f
         }
         if (containsAny(n, "wikipedia", "wiki")) {
-            val q = cleanQuery(
-                n,
-                listOf("wikipedia", "wiki", "open", "launch", "and", "aur", "kholo", "khol", "on", "pe", "par", "search", "about", "ke baare me", "batao", "karo", "kardo")
-            )
+            val q = scrubSearchQuery(n, searchStopWords)
             return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.WIKIPEDIA) to 0.92f
         }
         if (containsAny(n, "search", "research", "google", "browse", "khojo", "find", "kya hai", "who is", "what is", "how to", "kaise banaye", "ke baare me")) {
-            val q = cleanQuery(
-                n,
-                listOf("research", "search", "google", "chrome", "browser", "browse", "khojo", "find", "open", "launch", "kholo", "khol", "and", "aur", "then", "phir", "fir", "for", "on", "in", "about", "karo", "kardo", "batao", "dikhao", "pe", "par", "me", "ke baare me", "kya hai")
-            )
+            val q = scrubSearchQuery(n, searchStopWords)
             val src = if (containsAny(n, "research", "what is", "who is", "kya hai", "ke baare me")) ResearchSource.WIKIPEDIA else ResearchSource.GOOGLE
             if (q.isNotEmpty()) {
                 return XyroIntent.WebResearch(q, src) to 0.89f
@@ -844,10 +846,29 @@ object XyroNluEngine {
         )
     }
 
+    private fun scrubSearchQuery(input: String, removePhrases: List<String>): String {
+        var result = cleanQuery(input, removePhrases)
+        val leadingFillers = setOf(
+            "and", "end", "an", "aur", "or", "then", "phir", "fir",
+            "for", "about", "on", "in", "to", "par", "pe", "me", "mein",
+            "open", "search", "find", "play", "please", "plz", "do", "just",
+            "और", "एंड", "फिर", "तथा", "&"
+        )
+        val tokens = result.split(Regex("\\s+")).filter { it.isNotBlank() }.toMutableList()
+        while (tokens.isNotEmpty() && tokens.first().lowercase(Locale.ROOT) in leadingFillers) {
+            tokens.removeAt(0)
+        }
+        while (tokens.isNotEmpty() && tokens.last().lowercase(Locale.ROOT) in leadingFillers) {
+            tokens.removeAt(tokens.lastIndex)
+        }
+        return tokens.joinToString(" ").trim()
+    }
+
     private fun cleanQuery(n: String, removePhrases: List<String>): String {
         var result = " $n "
         for (phrase in removePhrases.sortedByDescending { it.length }) {
-            result = result.replace(Regex("\\b${Regex.escape(phrase)}\\b", RegexOption.IGNORE_CASE), " ")
+            // Use whitespace boundaries instead of \b so Devanagari words (e.g. और, एंड) are also stripped accurately!
+            result = result.replace(Regex("(?<=^|\\s)${Regex.escape(phrase)}(?=\\s|$)", RegexOption.IGNORE_CASE), " ")
         }
         return result.replace(Regex("\\s+"), " ").trim()
     }

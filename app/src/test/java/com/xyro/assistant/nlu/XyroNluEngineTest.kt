@@ -134,6 +134,20 @@ class XyroNluEngineTest {
 
         val justGoogle = XyroNluEngine.parse("open google")
         assertEquals(XyroIntent.WebBrowse("https://www.google.com"), justGoogle.intent)
+
+        // Real-world ASR variants that previously leaked "and" / "end" / "और" into the Google query
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google end search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google & search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google. and search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google.com and search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google and please search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("google open and search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google and python search").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("google par and python search").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google और search python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("ओपन गूगल और सर्च python").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("गूगल खोलो और python सर्च करो").intent)
+        assertEquals(XyroIntent.WebResearch("python", ResearchSource.GOOGLE), XyroNluEngine.parse("open google एंड search python").intent)
     }
 
     @Test
