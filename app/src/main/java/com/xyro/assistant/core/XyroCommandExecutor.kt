@@ -129,10 +129,13 @@ class XyroCommandExecutor(
             }
 
             is XyroIntent.SetAlarm -> {
-                val ok = device.setAlarm(intent.hour24, intent.minute, intent.label)
+                val ok = device.setAlarm(intent.hour24, intent.minute, intent.label, intent.daysFromNow)
                 val timeText = String.format(Locale.ROOT, "%02d:%02d", intent.hour24, intent.minute)
+                val dayHi = if (intent.daysFromNow > 0) "kal " else ""
+                val dayEn = if (intent.daysFromNow > 0) "tomorrow " else ""
                 val msg = if (ok) {
-                    if (hi) "$timeText baje ka alarm (${intent.label}) set karne ke liye Clock khol diya hai." else "Opening Clock to set alarm at $timeText (${intent.label})."
+                    if (hi) "${dayHi}$timeText baje ka alarm (${intent.label}) set karne ke liye Clock khol diya hai."
+                    else "Opening Clock to set ${dayEn}alarm at $timeText (${intent.label})."
                 } else {
                     if (hi) "Alarm app nahi mili." else "No alarm app found on this device."
                 }
@@ -213,6 +216,23 @@ class XyroCommandExecutor(
                 )
             }
 
+            XyroIntent.ReadScreen -> runAccessibility(hi) {
+                val content = it.readScreenText()
+                if (content.isBlank()) {
+                    ExecutionResult(
+                        false,
+                        if (hi) "Is screen par padhne layak koi text nahi mila." else "I couldn't find readable text on this screen.",
+                        category = "SCREEN"
+                    )
+                } else {
+                    ExecutionResult(
+                        true,
+                        if (hi) "Screen par ye dikh raha hai: $content" else "On your screen: $content",
+                        category = "SCREEN"
+                    )
+                }
+            }
+
             is XyroIntent.Scroll -> runAccessibility(hi) {
                 val ok = it.scroll(intent.direction)
                 val dirLabel = when (intent.direction) {
@@ -263,11 +283,16 @@ class XyroCommandExecutor(
 
             is XyroIntent.SendMessage -> {
                 val match = device.findContacts(intent.recipient).firstOrNull()
-                val target = match?.phoneNumber ?: intent.recipient
-                val ok = device.openSms(target, intent.body)
+                val label = match?.name ?: intent.recipient
+                val ok = if (intent.viaWhatsApp) {
+                    device.openWhatsAppMessage(match?.phoneNumber ?: intent.recipient.takeIf { it.any(Char::isDigit) }, intent.body)
+                } else {
+                    device.openSms(match?.phoneNumber ?: intent.recipient, intent.body)
+                }
+                val appLabel = if (intent.viaWhatsApp) "WhatsApp" else if (hi) "message app" else "Messages"
                 ExecutionResult(
                     ok,
-                    if (hi) "${match?.name ?: intent.recipient} ke liye message app khol di hai." else "Opening Messages for ${match?.name ?: intent.recipient}.",
+                    if (hi) "$label ke liye $appLabel khol di hai." else "Opening $appLabel for $label.",
                     category = "CALLS"
                 )
             }
@@ -354,12 +379,26 @@ class XyroCommandExecutor(
             }
 
             is XyroIntent.CalendarAdd -> {
-                db.addEvent(intent.title, intent.timeLabel)
+                val id = db.addEvent(intent.title, intent.timeLabel, intent.triggerAtMillis)
+                val scheduled = intent.triggerAtMillis?.let { ts ->
+                    device.scheduleReminder(
+                        requestCode = (id and 0x7FFFFFFF).toInt(),
+                        title = intent.title,
+                        body = if (hi) "Yaad dilaya: ${intent.title} (${intent.timeLabel})" else "Reminder: ${intent.title} (${intent.timeLabel})",
+                        triggerAtMillis = ts
+                    )
+                } ?: false
+                val msg = when {
+                    scheduled && hi -> "Done! '${intent.title}' (${intent.timeLabel}) ka reminder alarm set kar diya hai."
+                    scheduled -> "Done! Reminder set for '${intent.title}' (${intent.timeLabel})."
+                    hi -> "Calendar event '${intent.title}' (${intent.timeLabel}) save ho gaya hai."
+                    else -> "Saved '${intent.title}' to calendar for ${intent.timeLabel}."
+                }
                 ExecutionResult(
                     true,
-                    if (hi) "Calendar event '${intent.title}' (${intent.timeLabel}) save ho gaya hai." else "Saved '${intent.title}' to calendar for ${intent.timeLabel}.",
+                    msg,
                     category = "CALENDAR",
-                    openTabHint = "PLANNER"
+                    openTabHint = if (scheduled) null else "PLANNER"
                 )
             }
 

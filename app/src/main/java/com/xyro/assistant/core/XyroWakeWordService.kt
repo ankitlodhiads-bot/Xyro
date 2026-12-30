@@ -982,6 +982,7 @@ class XyroWakeWordService : Service() {
             "close comment", "close comments", "comment band",
             "pause", "pause video", "video pause karo", "video roko", "play video",
             "skip ad", "skip ads", "skip the ad", "ad skip",
+            "read screen", "read my screen", "screen padho", "screen pado",
             "scroll down", "scroll up", "back", "home"
         )
 

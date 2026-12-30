@@ -70,7 +70,7 @@ sealed class XyroIntent {
     data class OpenSetting(val target: SettingTarget, val requestedState: ToggleState? = null) : XyroIntent()
     data class SetDnd(val state: ToggleState) : XyroIntent()
     data class SetAutoRotate(val state: ToggleState) : XyroIntent()
-    data class SetAlarm(val hour24: Int, val minute: Int, val label: String) : XyroIntent()
+    data class SetAlarm(val hour24: Int, val minute: Int, val label: String, val daysFromNow: Int = 0) : XyroIntent()
     data class SetTimer(val seconds: Int, val label: String) : XyroIntent()
 
     data class OpenApp(val appQuery: String) : XyroIntent()
@@ -82,11 +82,12 @@ sealed class XyroIntent {
     data object OpenQuickSettings : XyroIntent()
     data object LockScreen : XyroIntent()
     data object TakeScreenshot : XyroIntent()
+    data object ReadScreen : XyroIntent()
     data class Scroll(val direction: ScrollDirection) : XyroIntent()
     data class TapText(val targetText: String) : XyroIntent()
 
     data class CallContact(val query: String) : XyroIntent()
-    data class SendMessage(val recipient: String, val body: String) : XyroIntent()
+    data class SendMessage(val recipient: String, val body: String, val viaWhatsApp: Boolean = false) : XyroIntent()
 
     data class HabitAdd(val title: String) : XyroIntent()
     data class HabitComplete(val query: String) : XyroIntent()
@@ -96,7 +97,7 @@ sealed class XyroIntent {
     data class TaskComplete(val query: String) : XyroIntent()
     data object TaskList : XyroIntent()
 
-    data class CalendarAdd(val title: String, val timeLabel: String = "Today") : XyroIntent()
+    data class CalendarAdd(val title: String, val timeLabel: String = "Today", val triggerAtMillis: Long? = null) : XyroIntent()
     data object CalendarList : XyroIntent()
 
     data class MapAction(val destination: String, val navigate: Boolean) : XyroIntent()

@@ -1262,16 +1262,17 @@ class MainActivity : AppCompatActivity() {
     private fun renderGuide() {
         binding.guideContainer.removeAllViews()
         val items = listOf(
+            "Read Screen (Jarvis)" to "\"screen par kya dikh raha hai\" · \"read my screen\" · \"screen padho\" · \"ye padho\"",
+            "WhatsApp & Messages" to "\"whatsapp pe rahul ko hello bhejo\" · \"ye message rahul ko send kar do\" · \"send message to mom saying call me\"",
+            "Smart Alarms & Reminders" to "\"kal subah 7 baje alarm lagao\" · \"sadhe 6 baje jaga dena\" · \"kal 9 baje meeting yaad dila dena\" · \"10 minute baad yaad dila dena\"",
             "Reels & Shorts" to "\"next\" · \"up\" · \"agla reel\" · \"previous\" · \"pichla reel\" · \"like karo\" · \"save reel\" · \"follow karo\" · \"pause\" / \"play\"",
             "Comments & Share" to "\"open comment\" · \"comment dikhao\" · \"close comment\" · \"share to whatsapp\" · \"whatsapp pe share karo\"",
             "Auto-Skip Ads" to "\"skip ad\" · \"ad skip karo\" · \"auto skip on\" · \"auto skip off\" (YouTube, Instagram, Facebook)",
             "Mute / Unmute" to "\"mute xyro\" · \"xyro mute\" · \"unmute xyro\" · \"xyro suno\" (or long-press floating bubble)",
-            "Direct Listening" to "Once ON, speak directly over any app — no repeated wake word needed! (Optional Wake-Once in Setup)",
             "Torch / Light" to "\"light chalu kar do\" · \"टॉर्च बंद करो\" · \"flashlight on\"",
             "Volume & Brightness" to "\"awaaz badhao\" · \"volume 50%\" · \"brightness kam karo\"",
-            "Apps & Scroll" to "\"YouTube kholo\" · \"niche scroll karo\" · \"tap Send\" · \"home jao\"",
-            "Calls & Planner" to "\"Mummy ko call karo\" · \"add habit Yoga\" · \"kal 9 baje meeting\"",
-            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"Python kya hai\" · \"open google and search python\""
+            "Apps & Scroll" to "\"YouTube kholo\" · \"google chrome kholo\" · \"niche scroll karo\" · \"tap Send\" · \"home jao\"",
+            "Maps & Research" to "\"Taj Mahal ka rasta\" · \"open google and search python\" · \"YouTube pe lofi chalao\""
         )
         for ((cat, examples) in items) {
             binding.guideContainer.addView(makeCardLayout().apply {

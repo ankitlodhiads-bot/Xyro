@@ -210,7 +210,28 @@ object XyroNluEngine {
         "तथा" to "and",
         "फिर" to "then",
         "करके" to "aur",
-        "प्लीज" to "please"
+        "प्लीज" to "please",
+        "स्क्रीन" to "screen",
+        "पढ़ो" to "padho",
+        "पडो" to "pado",
+        "पढ़" to "padh",
+        "याद" to "yaad",
+        "दिला" to "dila",
+        "देना" to "dena",
+        "दिख" to "dikh",
+        "रहा" to "raha",
+        "ये" to "ye",
+        "इसे" to "ise",
+        "साढ़े" to "sadhe",
+        "साडे" to "sadhe",
+        "सवा" to "sawa",
+        "पौने" to "paune",
+        "बाद" to "baad",
+        "जगा" to "jaga",
+        "उठा" to "utha",
+        "सेंड" to "send",
+        "वॉट्सऐप" to "whatsapp",
+        "वाट्सऐप" to "whatsapp"
     )
 
     private val hinglishMarkers = setOf(
@@ -345,7 +366,8 @@ object XyroNluEngine {
         ) {
             return XyroIntent.ReelComment(open = true) to 0.96f
         }
-        if (containsAny(n, "share to whatsapp", "share on whatsapp", "whatsapp pe share", "whatsapp par share", "whatsapp pe bhejo", "whatsapp par bhejo", "send to whatsapp", "send on whatsapp")) {
+        val isDirectMessage = containsAny(n, " ko ", "message", "msg", "sms")
+        if (!isDirectMessage && containsAny(n, "share to whatsapp", "share on whatsapp", "whatsapp pe share", "whatsapp par share", "whatsapp pe bhejo", "whatsapp par bhejo", "send to whatsapp", "send on whatsapp")) {
             return XyroIntent.ReelShare("whatsapp") to 0.97f
         }
         val shareTargetMatch = Regex("^(?:share|send)(?:\\s+(?:this|that|it|reel|video|short|post)){0,2}\\s+(?:to|on|pe|par)\\s+(whatsapp|instagram|insta|facebook|fb|telegram|snapchat|twitter|x|gmail|email|messages|sms|copy link|copy)$").find(n)
@@ -380,6 +402,18 @@ object XyroNluEngine {
         }
         if (n in setOf("pause", "pause video", "pause reel", "pause karo", "pause kardo", "video pause karo", "video roko", "reel roko", "ruko", "roko", "play", "play video", "play reel", "resume", "resume video", "resume reel", "video chalao", "reel chalao", "chalao", "unpause")) {
             return XyroIntent.MediaPlayPause to 0.94f
+        }
+
+        // 2d. Screen Reading (Jarvis: "screen par kya dikh raha hai ye padho", "read my screen")
+        if (containsAny(
+                n,
+                "screen par kya", "screen pe kya", "screen me kya", "what is on my screen", "what is on screen",
+                "whats on my screen", "what's on my screen", "read screen", "read my screen", "read this screen",
+                "screen padho", "screen pado", "screen read", "ye padho", "ye pado", "ise padho", "ise pado",
+                "read this", "read aloud", "kya dikh raha hai"
+            )
+        ) {
+            return XyroIntent.ReadScreen to 0.97f
         }
 
         // 3. Torch / Flashlight (highest user priority example: "light chalu kar do")
@@ -506,22 +540,28 @@ object XyroNluEngine {
             return XyroIntent.SetTimer(seconds, "Xyro Timer") to 0.93f
         }
 
-        // 14. Alarm
-        if (n.contains("alarm") || n.contains("jaga dena") || n.contains("utha dena")) {
+        // 14. Alarm (supports "kal subah 7 baje ka alarm", "sadhe 6 baje", "sawa 7", "paune 8")
+        if (n.contains("alarm") || n.contains("jaga dena") || n.contains("utha dena") || n.contains("jaga do") || n.contains("utha do")) {
             val (hour24, minute) = parseTime(n)
+            val daysFromNow = if (containsAny(n, "kal", "tomorrow")) 1 else 0
             val label = if (containsAny(n, "gym", "workout", "study", "office", "medicine", "dawai", "namaz", "yoga")) {
                 extractAlarmLabel(n)
             } else "Xyro Alarm"
-            return XyroIntent.SetAlarm(hour24, minute, label) to 0.93f
+            return XyroIntent.SetAlarm(hour24, minute, label, daysFromNow) to 0.94f
         }
 
         // 15. Phone Call
         val callIntent = parseCallIntent(raw, n, tokens)
         if (callIntent != null) return callIntent to 0.94f
 
-        // 16. SMS / Message
+        // 16. SMS / WhatsApp Message
         val msgIntent = parseMessageIntent(raw, n)
-        if (msgIntent != null) return msgIntent to 0.90f
+        if (msgIntent != null) return msgIntent to 0.93f
+
+        // Quick tap "send" / "bhej do" when already inside WhatsApp or Messages
+        if (n in setOf("send", "send karo", "send kardo", "bhej do", "bhejo")) {
+            return XyroIntent.TapText("send") to 0.90f
+        }
 
         // 17. Habits
         if (containsAnyWord(tokens, "habit", "habits", "aadat")) {
@@ -535,9 +575,9 @@ object XyroNluEngine {
             return parseTaskIntent(raw, n) to 0.91f
         }
 
-        // 19. Calendar / Reminders / Meetings
-        if (containsAnyWord(tokens, "calendar", "event", "events", "meeting", "schedule", "appointment", "reminder", "yaad")) {
-            return parseCalendarIntent(n) to 0.91f
+        // 19. Calendar / Real Reminders / Meetings
+        if (containsAnyWord(tokens, "calendar", "event", "events", "meeting", "schedule", "appointment", "reminder", "remind", "yaad")) {
+            return parseCalendarIntent(n) to 0.93f
         }
 
         // 20. Maps & Navigation
@@ -547,8 +587,17 @@ object XyroNluEngine {
             return XyroIntent.MapAction(dest.ifEmpty { "current location" }, isNav) to 0.91f
         }
 
-        // 21. Direct URL browsing (skip if user ALSO asked to search/play, e.g. "open google.com and search python")
+        // 20b. Google-suite app launching BEFORE WebResearch so "google chrome kholo" / "open google photos" never hijacks to Google Search!
         val hasSearchVerb = containsAnyWord(tokens, "search", "find", "research", "khojo", "play", "chalao")
+        if (!hasSearchVerb) {
+            val googleSuiteApp = Regex("^(?:open|launch|start|chalu)\\s+(google\\s+(?:chrome|photos|drive|meet|docs|keep|calendar|translate|files|pay)|gpay|chrome|youtube|gmail)$").find(n)?.groupValues?.get(1)
+                ?: Regex("^(google\\s+(?:chrome|photos|drive|meet|docs|keep|calendar|translate|files|pay)|gpay|chrome|youtube|gmail)\\s+(?:kholo|khol|open|launch|chalu)(?:\\s+karo|\\s+kardo)?$").find(n)?.groupValues?.get(1)
+            if (googleSuiteApp != null) {
+                return XyroIntent.OpenApp(googleSuiteApp.trim()) to 0.95f
+            }
+        }
+
+        // 21. Direct URL browsing (skip if user ALSO asked to search/play, e.g. "open google.com and search python")
         val urlMatch = if (!hasSearchVerb) urlRegex.find(raw) else null
         if (urlMatch != null) {
             var url = urlMatch.value
@@ -559,7 +608,7 @@ object XyroNluEngine {
         }
 
         // 22. Compound & Research / Search (YouTube, Wikipedia, Google)
-        // Handles: "open google and search python", "open google end search python", "ओपन गूगल और सर्च पाइथन", "google kholo aur python search karo"
+        // Strict: NEVER hijack local phone/screen/app/reminder questions to Google!
         val searchStopWords = listOf(
             "research", "search", "google", "google.com", "chrome", "browser", "browse", "wikipedia", "wiki", "youtube",
             "khojo", "find", "look up", "open", "launch", "go to", "kholo", "khol", "play", "chalao", "lagao",
@@ -583,7 +632,7 @@ object XyroNluEngine {
         }
 
         val compoundHi = Regex("^(google|google\\.com|chrome|browser|youtube|wikipedia|wiki)\\s+(?:kholo|khol|open|par|pe)\\s+(?:(?:and|end|an|aur|phir|fir|ke baad)\\s+)?(.+)$").find(n)
-        if (compoundHi != null) {
+        if (compoundHi != null && (hasSearchVerb || containsAny(n, "par ", "pe ", "aur ", "and ", "end "))) {
             val site = compoundHi.groupValues[1]
             val q = scrubSearchQuery(compoundHi.groupValues[2], searchStopWords)
             val src = when (site) {
@@ -605,11 +654,23 @@ object XyroNluEngine {
             val q = scrubSearchQuery(n, searchStopWords + listOf("youtube pe", "youtube par", "play on youtube", "search youtube", "youtube search"))
             return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.YOUTUBE) to 0.92f
         }
-        if (containsAny(n, "wikipedia", "wiki")) {
+        if (containsAnyWord(tokens, "wikipedia", "wiki")) {
             val q = scrubSearchQuery(n, searchStopWords)
             return XyroIntent.WebResearch(q.ifEmpty { n }, ResearchSource.WIKIPEDIA) to 0.92f
         }
-        if (containsAny(n, "search", "research", "google", "browse", "khojo", "find", "kya hai", "who is", "what is", "how to", "kaise banaye", "ke baare me")) {
+
+        val hasLocalPhoneWord = containsAnyWord(
+            tokens,
+            "screen", "display", "notification", "notifications", "message", "messages", "msg",
+            "battery", "time", "date", "samay", "alarm", "timer", "reminder", "remind",
+            "task", "tasks", "habit", "habits", "calendar", "event", "meeting",
+            "setting", "settings", "app", "phone", "call", "contact", "dikh", "padho", "pado", "yaad"
+        )
+        val explicitSearch = containsAnyWord(tokens, "search", "research", "khojo", "browse") ||
+            containsAny(n, "google pe", "google par", "on google", "google search")
+        val factualQuestion = !hasLocalPhoneWord && containsAny(n, "who is", "what is", "how to", "kaise banaye", "ke baare me", "kya hai")
+
+        if (explicitSearch || factualQuestion) {
             val q = scrubSearchQuery(n, searchStopWords)
             val src = if (containsAny(n, "research", "what is", "who is", "kya hai", "ke baare me")) ResearchSource.WIKIPEDIA else ResearchSource.GOOGLE
             if (q.isNotEmpty()) {
@@ -625,7 +686,7 @@ object XyroNluEngine {
                 .replace(Regex("\\b(app|application|mera|meri|mere|ko|karo|kardo)\\b"), "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
-            if (appName.isNotEmpty()) {
+            if (appName.isNotEmpty() && appName !in setOf("ye", "this", "it", "wo")) {
                 return XyroIntent.OpenApp(appName) to 0.87f
             }
         }
@@ -698,10 +759,45 @@ object XyroNluEngine {
     }
 
     private fun parseTime(n: String): Pair<Int, Int> {
-        val m = timeRegex.find(n) ?: return 7 to 0
-        var hour = m.groupValues[1].toIntOrNull() ?: 7
-        val minute = m.groupValues[2].toIntOrNull() ?: 0
-        val ampm = m.groupValues[3].lowercase(Locale.ROOT).replace(".", "")
+        // Handle Hindi spoken times: "sadhe 6" (6:30), "sawa 7" (7:15), "paune 8" (7:45)
+        val sadhe = Regex("\\bsadhe\\s+(\\d{1,2})\\b").find(n)
+        val sawa = Regex("\\bsawa\\s+(\\d{1,2})\\b").find(n)
+        val paune = Regex("\\bpaune\\s+(\\d{1,2})\\b").find(n)
+
+        var hour: Int
+        val minute: Int
+        var ampm = ""
+
+        when {
+            sadhe != null -> {
+                hour = sadhe.groupValues[1].toIntOrNull() ?: 7
+                minute = 30
+            }
+            sawa != null -> {
+                hour = sawa.groupValues[1].toIntOrNull() ?: 7
+                minute = 15
+            }
+            paune != null -> {
+                val base = paune.groupValues[1].toIntOrNull() ?: 7
+                hour = if (base <= 1) 12 else base - 1
+                minute = 45
+            }
+            else -> {
+                val spaced = Regex("\\b(\\d{1,2})\\s+(\\d{2})\\s*(am|pm)?\\b", RegexOption.IGNORE_CASE).find(n)
+                val m = timeRegex.find(n)
+                if (spaced != null && (spaced.groupValues[2].toIntOrNull() ?: 99) in 0..59) {
+                    hour = spaced.groupValues[1].toIntOrNull() ?: 7
+                    minute = spaced.groupValues[2].toIntOrNull() ?: 0
+                    ampm = spaced.groupValues[3].lowercase(Locale.ROOT)
+                } else if (m != null) {
+                    hour = m.groupValues[1].toIntOrNull() ?: 7
+                    minute = m.groupValues[2].toIntOrNull() ?: 0
+                    ampm = m.groupValues[3].lowercase(Locale.ROOT).replace(".", "")
+                } else {
+                    return 7 to 0
+                }
+            }
+        }
 
         when {
             ampm == "pm" && hour < 12 -> hour += 12
@@ -756,18 +852,56 @@ object XyroNluEngine {
     }
 
     private fun parseMessageIntent(raw: String, n: String): XyroIntent.SendMessage? {
-        if (!containsAny(n, "message", "sms", "text ")) return null
-        val hiMatch = Regex("^(.+?)\\s+ko\\s+(?:message|sms|text)\\s+(?:bhejo|send|karo|kardo)(?:\\s+(.+))?$").find(n)
-        if (hiMatch != null) {
-            val recipient = hiMatch.groupValues[1].trim()
-            val body = hiMatch.groupValues[2].trim()
-            if (recipient.isNotEmpty()) return XyroIntent.SendMessage(recipient, body)
+        val viaWa = containsAny(n, "whatsapp", "watsapp")
+        val hasMsgCue = containsAny(n, "message", "msg", "sms", "text ") || (viaWa && containsAny(n, "bhejo", "send", "karo", "kardo"))
+        if (!hasMsgCue) return null
+
+        // Hinglish: "whatsapp par rahul ko message bhejo hello" / "rahul ko whatsapp pe hello bhejo" / "ye message rahul ko send kar do"
+        val cleanedPrefix = n
+            .replace(Regex("^(?:whatsapp|watsapp)\\s+(?:par|pe|me)\\s+"), "")
+            .replace(Regex("^(?:ye|this|ek)\\s+(?:message|msg|sms)\\s+"), "")
+            .trim()
+
+        // Pattern A: "rahul ko message/whatsapp (par/pe) send/bhejo <body>"
+        val hiA = Regex("^(.+?)\\s+ko\\s+(?:whatsapp\\s+(?:par|pe|me)\\s+)?(?:message|msg|sms|text)?\\s*(?:bhejo|bhej\\s*do|send|karo|kardo)(?:\\s+(.+))?$").find(cleanedPrefix)
+        if (hiA != null) {
+            val recipient = hiA.groupValues[1].replace(Regex("\\b(ko|pe|par|whatsapp|watsapp|message|msg|sms)\\b"), "").trim()
+            val body = hiA.groupValues[2]
+                .replace(Regex("^(?:on|par|pe)\\s+whatsapp\\s*"), "")
+                .replace(Regex("^(?:karo|kardo|kar\\s*do|do)$"), "")
+                .replace(Regex("\\s+(?:karo|kardo|kar\\s*do)$"), "")
+                .trim()
+            if (recipient.isNotEmpty() && recipient !in setOf("ye", "this", "it")) {
+                return XyroIntent.SendMessage(recipient, body, viaWa)
+            }
         }
-        val enMatch = Regex("^(?:send\\s+)?(?:message|sms|text)\\s+(?:to\\s+)?([a-zA-Z0-9 +]+?)(?:\\s+(?:saying|that|msg|:)\\s+(.+))?$").find(raw)
+
+        // Pattern B: "rahul ko <body words> whatsapp par/pe bhejo" or "rahul ko <body words> bhejo"
+        val hiB = Regex("^([a-z0-9+]+)\\s+ko\\s+(.+?)\\s+(?:(?:whatsapp|watsapp)\\s+(?:par|pe|me)\\s+)?(?:bhejo|bhej\\s*do|send(?:\\s+karo|\\s+kardo)?)$").find(cleanedPrefix)
+        if (hiB != null) {
+            val recipient = hiB.groupValues[1].trim()
+            val body = hiB.groupValues[2].replace(Regex("^(?:message|msg|sms)\\s*"), "").trim()
+            if (recipient.isNotEmpty()) {
+                return XyroIntent.SendMessage(recipient, body, viaWa)
+            }
+        }
+
+        // Pattern C: "send <body words> to rahul on whatsapp"
+        val enWa = Regex("^(?:send|message|msg|text)\\s+(.+?)\\s+to\\s+([a-z0-9 +]+?)(?:\\s+(?:on|via)\\s+(?:whatsapp|watsapp|sms))?$").find(n)
+        if (enWa != null) {
+            val body = enWa.groupValues[1].replace(Regex("^(?:a\\s+)?(?:message|msg|sms|text)\\s*"), "").trim()
+            val recipient = enWa.groupValues[2].trim()
+            if (recipient.isNotEmpty()) {
+                return XyroIntent.SendMessage(recipient, body, viaWa)
+            }
+        }
+
+        // Pattern D: "send message to mom saying call me" / "message rahul hello"
+        val enMatch = Regex("^(?:send\\s+)?(?:message|msg|sms|text)\\s+(?:to\\s+)?([a-zA-Z0-9 +]+?)(?:\\s+(?:saying|that|msg|:|on whatsapp)\\s+(.+))?$").find(raw)
         if (enMatch != null) {
-            val recipient = enMatch.groupValues[1].trim()
+            val recipient = enMatch.groupValues[1].replace(Regex("\\s+(?:on|via)\\s+whatsapp$", RegexOption.IGNORE_CASE), "").trim()
             val body = enMatch.groupValues[2].trim()
-            if (recipient.isNotEmpty()) return XyroIntent.SendMessage(recipient, body)
+            if (recipient.isNotEmpty()) return XyroIntent.SendMessage(recipient, body, viaWa)
         }
         return null
     }
@@ -810,28 +944,60 @@ object XyroNluEngine {
     }
 
     private fun parseCalendarIntent(n: String): XyroIntent {
-        if (containsAny(n, "show", "list", "dikhao", "batao", "what is on", "today schedule", "aaj ka schedule", "kya hai")) {
+        val isCreate = containsAny(n, "yaad", "remind", "add", "jodo", "lagao", "banao", "schedule", "create", "set")
+        if (!isCreate && containsAny(n, "show", "list", "dikhao", "batao", "what is on", "today schedule", "aaj ka schedule", "kya hai")) {
             return XyroIntent.CalendarList
         }
-        val timeLabel = buildString {
-            when {
-                containsAny(n, "kal", "tomorrow") -> append("Tomorrow")
-                else -> append("Today")
+
+        val isTomorrow = containsAny(n, "kal", "tomorrow")
+        var triggerAtMillis: Long? = null
+        val relMatch = Regex("(?:in\\s+)?(\\d+)\\s*(minute|min|minutes|hour|hr|hours|ghante|ghanta)(?:\\s+(?:baad|me|later))?").find(n)
+        val hasAbsoluteTime = timeRegex.find(n) != null || containsAny(n, "sadhe", "sawa", "paune")
+
+        val timeLabel = if (relMatch != null && (containsAny(n, "baad", "later", "in "))) {
+            val value = relMatch.groupValues[1].toIntOrNull() ?: 10
+            val unit = relMatch.groupValues[2].lowercase(Locale.ROOT)
+            val offsetMs = if (unit.startsWith("h") || unit.startsWith("ghant")) value * 3600_000L else value * 60_000L
+            triggerAtMillis = System.currentTimeMillis() + offsetMs
+            if (unit.startsWith("h") || unit.startsWith("ghant")) "In ${value}h" else "In ${value}m"
+        } else {
+            val cal = java.util.Calendar.getInstance()
+            if (isTomorrow) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            val (h, min) = if (hasAbsoluteTime) parseTime(n) else (9 to 0)
+            cal.set(java.util.Calendar.HOUR_OF_DAY, h)
+            cal.set(java.util.Calendar.MINUTE, min)
+            cal.set(java.util.Calendar.SECOND, 0)
+            cal.set(java.util.Calendar.MILLISECOND, 0)
+            if (!isTomorrow && cal.timeInMillis <= System.currentTimeMillis()) {
+                cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
             }
-            val tm = timeRegex.find(n)
-            if (tm != null) {
-                val (h, min) = parseTime(n)
-                append(" ")
-                append(String.format(Locale.ROOT, "%02d:%02d", h, min))
+            if (hasAbsoluteTime || isTomorrow) {
+                triggerAtMillis = cal.timeInMillis
+            }
+            buildString {
+                append(if (isTomorrow) "Tomorrow" else "Today")
+                if (hasAbsoluteTime || isTomorrow) {
+                    append(" ")
+                    append(String.format(Locale.ROOT, "%02d:%02d", h, min))
+                }
             }
         }
-        val title = cleanQuery(n, listOf("add", "create", "schedule", "calendar", "event", "reminder", "remind", "me", "to", "at", "on", "for", "pe", "par", "ko", "ka", "ki", "baje", "subah", "shaam", "raat", "kal", "aaj", "today", "tomorrow", "jodo", "jod", "lagao", "laga", "banao", "yaad", "dilana", "dila", "karo", "kardo", "am", "pm"))
+
+        val title = cleanQuery(
+            n,
+            listOf(
+                "add", "create", "schedule", "calendar", "event", "reminder", "remind", "mujhe", "me", "to", "at", "on", "for",
+                "pe", "par", "ko", "ka", "ki", "ke", "baje", "subah", "shaam", "raat", "kal", "aaj", "today", "tomorrow",
+                "jodo", "jod", "lagao", "laga", "banao", "yaad", "dilana", "dila", "dena", "karna", "hai", "karo", "kardo",
+                "am", "pm", "sadhe", "sawa", "paune", "baad", "later", "in", "minute", "minutes", "min", "hour", "hours", "ghante", "ghanta", "ye"
+            )
+        )
             .replace(Regex("\\b\\d{1,2}(:\\d{2})?\\b"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .ifEmpty { "Scheduled Event" }
+            .ifEmpty { "Scheduled Reminder" }
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
-        return XyroIntent.CalendarAdd(title, timeLabel)
+        return XyroIntent.CalendarAdd(title, timeLabel, triggerAtMillis)
     }
 
     private fun cleanDestination(n: String): String {

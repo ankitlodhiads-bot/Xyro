@@ -200,4 +200,42 @@ class XyroNluEngineTest {
         assertTrue(yt.intent is XyroIntent.WebResearch)
         assertEquals(ResearchSource.YOUTUBE, (yt.intent as XyroIntent.WebResearch).source)
     }
+
+    @Test
+    fun `jarvis screen read whatsapp reminders tomorrow alarm and no google hijack`() {
+        // Screen reader
+        assertEquals(XyroIntent.ReadScreen, XyroNluEngine.parse("screen par kya dikh raha hai").intent)
+        assertEquals(XyroIntent.ReadScreen, XyroNluEngine.parse("स्क्रीन पर क्या है").intent)
+        assertEquals(XyroIntent.ReadScreen, XyroNluEngine.parse("read my screen").intent)
+        assertEquals(XyroIntent.ReadScreen, XyroNluEngine.parse("ye padho").intent)
+
+        // Google-suite apps open the app instead of searching Google
+        assertEquals(XyroIntent.OpenApp("google chrome"), XyroNluEngine.parse("google chrome kholo").intent)
+        assertEquals(XyroIntent.OpenApp("google photos"), XyroNluEngine.parse("open google photos").intent)
+        assertEquals(XyroIntent.OpenApp("google drive"), XyroNluEngine.parse("google drive kholo").intent)
+
+        // Local phone questions must NOT fall through to Google search
+        assertTrue(XyroNluEngine.parse("notification kya hai").intent !is XyroIntent.WebResearch)
+        assertTrue(XyroNluEngine.parse("mera message kya hai").intent !is XyroIntent.WebResearch)
+
+        // Tomorrow & spoken Hindi alarms
+        assertEquals(XyroIntent.SetAlarm(7, 0, "Xyro Alarm", 1), XyroNluEngine.parse("kal subah 7 baje ka alarm lagao").intent)
+        assertEquals(XyroIntent.SetAlarm(6, 30, "Xyro Alarm", 1), XyroNluEngine.parse("kal sadhe 6 baje jaga dena").intent)
+        assertEquals(XyroIntent.SetAlarm(7, 15, "Gym", 0), XyroNluEngine.parse("sawa 7 baje gym alarm lagao").intent)
+
+        // WhatsApp & SMS messaging
+        assertEquals(XyroIntent.SendMessage("rahul", "hello", viaWhatsApp = true), XyroNluEngine.parse("whatsapp par rahul ko message bhejo hello").intent)
+        assertEquals(XyroIntent.SendMessage("rahul", "hello", viaWhatsApp = true), XyroNluEngine.parse("rahul ko hello whatsapp pe bhejo").intent)
+        assertEquals(XyroIntent.SendMessage("rahul", "", viaWhatsApp = false), XyroNluEngine.parse("ye message rahul ko send kar do").intent)
+        assertEquals(XyroIntent.SendMessage("rahul", "i reached", viaWhatsApp = true), XyroNluEngine.parse("send i reached to rahul on whatsapp").intent)
+
+        // Real reminders (absolute tomorrow & relative minutes)
+        val calTomorrow = XyroNluEngine.parse("kal subah 9 baje meeting yaad dila dena").intent as XyroIntent.CalendarAdd
+        assertTrue(calTomorrow.timeLabel.startsWith("Tomorrow 09:00"))
+        assertTrue((calTomorrow.triggerAtMillis ?: 0L) > System.currentTimeMillis())
+
+        val calRel = XyroNluEngine.parse("10 minute baad paani peena yaad dila dena").intent as XyroIntent.CalendarAdd
+        assertEquals("In 10m", calRel.timeLabel)
+        assertTrue((calRel.triggerAtMillis ?: 0L) > System.currentTimeMillis())
+    }
 }

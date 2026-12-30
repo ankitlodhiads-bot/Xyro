@@ -74,6 +74,38 @@ class XyroAccessibilityService : AccessibilityService() {
     fun takeScreenshot(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) else false
 
+    /**
+     * Reads visible text on the current screen so Jarvis can summarize and speak it aloud.
+     */
+    fun readScreenText(maxChars: Int = 360): String {
+        val root = rootInActiveWindow ?: return ""
+        val parts = LinkedHashSet<String>()
+        collectVisibleText(root, parts, depth = 0, limit = 28)
+        if (parts.isEmpty()) return ""
+        val joined = parts.joinToString(". ")
+        return if (joined.length > maxChars) joined.take(maxChars).substringBeforeLast(" ").ifBlank { joined.take(maxChars) } + "..." else joined
+    }
+
+    private fun collectVisibleText(node: AccessibilityNodeInfo?, out: LinkedHashSet<String>, depth: Int, limit: Int) {
+        if (node == null || depth > 18 || out.size >= limit) return
+        if (node.isVisibleToUser) {
+            val txt = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val best = when {
+                txt.length >= 2 -> txt
+                desc.length >= 3 -> desc
+                else -> ""
+            }
+            if (best.isNotEmpty() && best.length <= 180) {
+                out.add(best)
+            }
+        }
+        for (i in 0 until node.childCount) {
+            if (out.size >= limit) return
+            collectVisibleText(node.getChild(i), out, depth + 1, limit)
+        }
+    }
+
     fun scroll(direction: ScrollDirection): Boolean {
         if (direction == ScrollDirection.TOP || direction == ScrollDirection.BOTTOM) {
             val stepDir = if (direction == ScrollDirection.TOP) ScrollDirection.UP else ScrollDirection.DOWN

@@ -242,12 +242,22 @@ class DeviceController(private val context: Context) {
         return pct to charging
     }
 
-    fun setAlarm(hour24: Int, minute: Int, label: String): Boolean {
+    fun scheduleReminder(requestCode: Int, title: String, body: String, triggerAtMillis: Long): Boolean {
+        return XyroReminderReceiver.schedule(context, requestCode, title, body, triggerAtMillis)
+    }
+
+    fun setAlarm(hour24: Int, minute: Int, label: String, daysFromNow: Int = 0): Boolean {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour24)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            if (daysFromNow > 0) {
+                val cal = java.util.Calendar.getInstance().apply {
+                    add(java.util.Calendar.DAY_OF_YEAR, daysFromNow)
+                }
+                putExtra(AlarmClock.EXTRA_DAYS, arrayListOf(cal.get(java.util.Calendar.DAY_OF_WEEK)))
+            }
         }
         return tryStart(intent)
     }
@@ -268,9 +278,14 @@ class DeviceController(private val context: Context) {
             "youtube" to "com.google.android.youtube",
             "instagram" to "com.instagram.android",
             "insta" to "com.instagram.android",
+            "facebook" to "com.facebook.katana",
+            "fb" to "com.facebook.katana",
             "chrome" to "com.android.chrome",
+            "google chrome" to "com.android.chrome",
             "browser" to "com.android.chrome",
+            "google" to "com.google.android.googlequicksearchbox",
             "maps" to "com.google.android.apps.maps",
+            "google maps" to "com.google.android.apps.maps",
             "map" to "com.google.android.apps.maps",
             "gmail" to "com.google.android.gm",
             "email" to "com.google.android.gm",
@@ -279,6 +294,7 @@ class DeviceController(private val context: Context) {
             "paytm" to "net.one97.paytm",
             "phonepe" to "com.phonepe.app",
             "gpay" to "com.google.android.apps.nbu.paisa.user",
+            "google pay" to "com.google.android.apps.nbu.paisa.user",
             "zomato" to "com.application.zomato",
             "swiggy" to "in.swiggy.android",
             "flipkart" to "com.flipkart.android",
@@ -287,11 +303,20 @@ class DeviceController(private val context: Context) {
             "play store" to "com.android.vending",
             "gallery" to "com.google.android.apps.photos",
             "photos" to "com.google.android.apps.photos",
+            "google photos" to "com.google.android.apps.photos",
+            "drive" to "com.google.android.apps.docs",
+            "google drive" to "com.google.android.apps.docs",
+            "google docs" to "com.google.android.apps.docs.editors.docs",
+            "google keep" to "com.google.android.keep",
+            "google meet" to "com.google.android.apps.tachyon",
+            "google calendar" to "com.google.android.calendar",
+            "google translate" to "com.google.android.apps.translate",
             "camera" to "com.android.camera",
             "calculator" to "com.google.android.calculator",
             "calendar" to "com.google.android.calendar",
             "clock" to "com.google.android.deskclock",
             "files" to "com.google.android.apps.nbu.files",
+            "google files" to "com.google.android.apps.nbu.files",
             "contacts" to "com.google.android.contacts",
             "messages" to "com.google.android.apps.messaging",
             "settings" to "com.android.settings"
@@ -418,6 +443,31 @@ class DeviceController(private val context: Context) {
             putExtra("sms_body", body)
         }
         return tryStart(intent)
+    }
+
+    fun openWhatsAppMessage(phoneNumber: String?, body: String): Boolean {
+        val rawDigits = phoneNumber?.replace(Regex("[^0-9+]"), "").orEmpty()
+        if (rawDigits.isNotEmpty()) {
+            val waNumber = when {
+                rawDigits.startsWith("+") -> rawDigits.removePrefix("+")
+                rawDigits.length == 10 -> "91$rawDigits"
+                else -> rawDigits
+            }
+            val url = "https://api.whatsapp.com/send?phone=${Uri.encode(waNumber)}&text=${Uri.encode(body)}"
+            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.whatsapp")
+            }
+            if (tryStart(waIntent) || tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)))) {
+                return true
+            }
+        }
+        // Fallback: open WhatsApp share picker pre-filled with the message body
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, body)
+            setPackage("com.whatsapp")
+        }
+        return tryStart(shareIntent) || openSms(phoneNumber.orEmpty(), body)
     }
 
     fun openMaps(destination: String, navigate: Boolean): Boolean {
